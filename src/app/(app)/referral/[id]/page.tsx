@@ -6,7 +6,13 @@ import { getReferralDetail, listProcessors } from "@/server/referrals/queries";
 import { StatusBadge } from "@/components/referral/status-badge";
 import { STATUS_LABEL } from "@/components/referral/status";
 import { formatDate, formatDateTime } from "@/components/referral/format";
+import { getAttachmentPanel } from "@/server/attachments/service";
 import { ReferralActions } from "./referral-actions";
+import { Attachments } from "./attachments";
+
+function formatSize(bytes: number): string {
+  return bytes >= 1024 * 1024 ? `${(bytes / (1024 * 1024)).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
+}
 
 function Field({ label, value }: { label: string; value: string | null | undefined }) {
   return (
@@ -24,6 +30,7 @@ export default async function ReferralDetailPage({ params }: PageProps<"/referra
   const r = await getReferralDetail(withUser, user.id, id);
   if (!r) notFound();
   const processors = r.actions.includes("T3") ? await listProcessors(withUser, user.id) : [];
+  const panel = await getAttachmentPanel(withUser, user.id, r.id);
 
   return (
     <section className="mx-auto w-full max-w-2xl">
@@ -103,7 +110,20 @@ export default async function ReferralDetailPage({ params }: PageProps<"/referra
       )}
 
       <h2 className="mt-8 font-semibold">Bukti</h2>
-      <p className="mt-1 text-sm text-neutral-500">Unggah bukti tersedia setelah fitur lampiran (T09).</p>
+      {panel && (
+        <Attachments
+          referralId={r.id}
+          canEdit={panel.canEdit}
+          maxFiles={panel.limits.maxFiles}
+          maxMb={Math.floor(panel.limits.maxBytes / (1024 * 1024))}
+          items={panel.items.map((a) => ({
+            id: a.id,
+            originalName: a.originalName,
+            sizeLabel: formatSize(a.sizeBytes),
+            meta: `${a.uploadedByName} · ${formatDateTime(a.createdAt)}`,
+          }))}
+        />
+      )}
     </section>
   );
 }
