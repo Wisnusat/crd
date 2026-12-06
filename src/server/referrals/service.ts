@@ -15,6 +15,7 @@ import { z } from "zod";
 import type { Tx, WithUser } from "@/db/client";
 import {
   auditLogs,
+  disputes,
   positionRoles,
   products,
   referralStatusLogs,
@@ -491,6 +492,85 @@ export async function transitionReferral(
         details,
       });
       return { ok: true as const, data: { referralId: row.id, transition: t, status: input.to } };
+    });
+  } catch (err) {
+    return toResult(err);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Ajukan sengketa (duplicate found at T1)
+// ---------------------------------------------------------------------------
+
+export const fileDisputeSchema = z.object({
+  productId: z.uuid(),
+  customerPhone: optionalText(30),
+  cif: optionalText(30),
+  reason: z.string().trim().min(1).max(500),
+});
+export type FileDisputeInput = z.input<typeof fileDisputeSchema>;
+
+/**
+ * File a dispute against the active referral that blocked a new lead. The
+ * contested referral is found again on the server from the customer key and
+ * product: the client never sends (or learns) its id.
+ */
+export async function fileDispute(
+  deps: ServiceDeps,
+  actorId: string,
+  rawInput: unknown,
+): Promise<ActionResult<{ disputeId: string }>> {
+  const parsed = fileDisputeSchema.safeParse(rawInput);
+  if (!parsed.success) {
+    const reasonMissing = parsed.error.issues.some((i) => i.path[0] === "reason");
+    return reasonMissing
+      ? { ok: false, status: 400, code: "REASON_REQUIRED", message: "Alasan wajib diisi" }
+      : { ok: false, status: 400, code: "INVALID_INPUT", message: INVALID_INPUT };
+  }
+  const input = parsed.data;
+
+  try {
+    return await deps.withUser(actorId, async (tx) => {
+      const actor = await requireActor(tx, actorId);
+      const key = customerKey({ cif: input.cif, phone: normalizePhone(input.customerPhone) });
+      if (!key) fail(400, "CUSTOMER_ID_REQUIRED", "Isi CIF atau no. HP nasabah");
+
+      const dup = await findDuplicate(tx, key, input.productId);
+      if (!dup) fail(404, "NO_DUPLICATE", "Tidak ada referral aktif untuk nasabah dan produk ini");
+
+      // Visible only if the actor is a party; a referrer cannot contest their own referral.
+      const [own] = await tx
+        .select({ id: referrals.id })
+        .from(referrals)
+        .where(and(eq(referrals.id, dup.referral_id), eq(referrals.referrerId, actor.id)));
+      if (own) fail(400, "OWN_REFERRAL", "Referral ini sudah tercatat atas nama Anda");
+
+      const [open] = await tx
+        .select({ id: disputes.id })
+        .from(disputes)
+        .where(
+          and(
+            eq(disputes.referralId, dup.referral_id),
+            eq(disputes.claimantId, actor.id),
+            eq(disputes.status, "TERBUKA"),
+          ),
+        );
+      if (open) fail(409, "DISPUTE_EXISTS", "Anda sudah mengajukan sengketa untuk referral ini");
+
+      const [created] = await tx
+        .insert(disputes)
+        .values({ referralId: dup.referral_id, claimantId: actor.id, reason: input.reason })
+        .returning({ id: disputes.id });
+      const disputeId = created!.id;
+
+      await tx.insert(auditLogs).values({
+        userId: actor.id,
+        action: "dispute.create",
+        entity: "dispute",
+        entityId: disputeId,
+        details: { referralId: dup.referral_id },
+      });
+      return { ok: true as const, data: { disputeId } };
     });
   } catch (err) {
     return toResult(err);

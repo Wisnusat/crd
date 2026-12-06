@@ -1,13 +1,16 @@
 "use server";
 
 /**
- * Server actions for referral status changes (T1–T9). The actor is always the
- * session user; input is passed through as untrusted and validated in the service.
+ * Server actions for referral status changes (T1–T9) and disputes. The actor
+ * is always the session user; input is passed through as untrusted and
+ * validated in the service.
  */
+import { revalidatePath } from "next/cache";
 import { withUser } from "@/db/client";
 import { requireUser } from "@/lib/auth/session";
 import {
   createLead,
+  fileDispute,
   transitionReferral,
   type ActionResult,
   type TransitionOutput,
@@ -15,10 +18,19 @@ import {
 
 export async function createLeadAction(input: unknown): Promise<ActionResult<{ referralId: string }>> {
   const user = await requireUser();
-  return createLead({ withUser }, user.id, input);
+  const res = await createLead({ withUser }, user.id, input);
+  if (res.ok) revalidatePath("/referral");
+  return res;
 }
 
 export async function transitionReferralAction(input: unknown): Promise<ActionResult<TransitionOutput>> {
   const user = await requireUser();
-  return transitionReferral({ withUser }, user.id, input);
+  const res = await transitionReferral({ withUser }, user.id, input);
+  if (res.ok) revalidatePath("/referral", "layout");
+  return res;
+}
+
+export async function fileDisputeAction(input: unknown): Promise<ActionResult<{ disputeId: string }>> {
+  const user = await requireUser();
+  return fileDispute({ withUser }, user.id, input);
 }

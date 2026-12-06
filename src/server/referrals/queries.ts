@@ -1,0 +1,312 @@
+/**
+ * Read models for the referral screens (T08). Every query runs through
+ * withUser(), so RLS decides which rows exist for the viewer; the extra
+ * where-clauses here only narrow the result to the requested tab.
+ *
+ * List views return masked phone, CIF and account numbers. Full values are
+ * returned only by getReferralDetail, which RLS limits to parties allowed to
+ * see the referral.
+ *
+ * No Next.js imports, so tests can call these directly.
+ */
+import { and, asc, desc, eq, or, sql } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
+import { z } from "zod";
+import type { Tx, WithUser } from "@/db/client";
+import { positionRoles, positions, products, referralStatusLogs, referrals, users, verifications } from "@/db/schema";
+import {
+  availableTransitions,
+  isAppRole,
+  REFERRAL_STATUSES,
+  type AppRole,
+  type ReferralStatus,
+  type TransitionId,
+} from "@/domain/referral";
+import { maskTail } from "@/lib/mask";
+
+const referrer = alias(users, "referrer");
+const processor = alias(users, "processor");
+const verifier = alias(users, "verifier");
+const creator = alias(users, "creator");
+
+async function rolesOf(tx: Tx, userId: string): Promise<AppRole[]> {
+  const rows = await tx
+    .select({ role: positionRoles.role })
+    .from(users)
+    .innerJoin(positionRoles, eq(positionRoles.positionCode, users.positionCode))
+    .where(and(eq(users.id, userId), eq(users.active, true)));
+  return rows.map((r) => r.role).filter((r): r is AppRole => isAppRole(r));
+}
+
+// ---------------------------------------------------------------------------
+// Referral saya (list)
+// ---------------------------------------------------------------------------
+
+export const LIST_TABS = ["perujuk", "pemroses"] as const;
+export type ListTab = (typeof LIST_TABS)[number];
+
+/** Filters come from the URL: parse leniently, ignore anything invalid. */
+export const listFilterSchema = z.object({
+  tab: z.enum(LIST_TABS).catch("perujuk"),
+  status: z.enum(REFERRAL_STATUSES).optional().catch(undefined),
+  productId: z.uuid().optional().catch(undefined),
+});
+export type ListFilter = z.infer<typeof listFilterSchema>;
+
+export interface ReferralListItem {
+  id: string;
+  status: ReferralStatus;
+  leadDate: string;
+  productName: string;
+  customerNickname: string | null;
+  phoneMasked: string | null;
+  cifMasked: string | null;
+  accountMasked: string | null;
+  referrerName: string;
+  processorName: string;
+}
+
+export const LIST_LIMIT = 200;
+
+export async function listMyReferrals(
+  withUser: WithUser,
+  userId: string,
+  filter: ListFilter,
+): Promise<ReferralListItem[]> {
+  return withUser(userId, async (tx) => {
+    const conds = [filter.tab === "perujuk" ? eq(referrals.referrerId, userId) : eq(referrals.processorId, userId)];
+    if (filter.status) conds.push(eq(referrals.status, filter.status));
+    if (filter.productId) conds.push(eq(referrals.productId, filter.productId));
+
+    const rows = await tx
+      .select({
+        id: referrals.id,
+        status: referrals.status,
+        leadDate: referrals.leadDate,
+        productName: products.name,
+        customerNickname: referrals.customerNickname,
+        customerPhone: referrals.customerPhone,
+        cif: referrals.cif,
+        accountNumber: referrals.accountNumber,
+        referrerName: referrer.name,
+        processorName: processor.name,
+      })
+      .from(referrals)
+      .innerJoin(products, eq(products.id, referrals.productId))
+      .innerJoin(referrer, eq(referrer.id, referrals.referrerId))
+      .innerJoin(processor, eq(processor.id, referrals.processorId))
+      .where(and(...conds))
+      .orderBy(desc(referrals.createdAt))
+      .limit(LIST_LIMIT);
+
+    return rows.map(({ customerPhone, cif, accountNumber, ...r }) => ({
+      ...r,
+      phoneMasked: maskTail(customerPhone),
+      cifMasked: maskTail(cif),
+      accountMasked: maskTail(accountNumber),
+    }));
+  });
+}
+
+/** Beranda: my referrals (as referrer or processor) per status, plus my verification queue. */
+export async function referralSummary(
+  withUser: WithUser,
+  userId: string,
+): Promise<{ byStatus: Record<ReferralStatus, number>; queue: number }> {
+  return withUser(userId, async (tx) => {
+    const rows = await tx
+      .select({ status: referrals.status, n: sql<number>`count(*)::int` })
+      .from(referrals)
+      .where(or(eq(referrals.referrerId, userId), eq(referrals.processorId, userId)))
+      .groupBy(referrals.status);
+    const byStatus = Object.fromEntries(REFERRAL_STATUSES.map((s) => [s, 0])) as Record<ReferralStatus, number>;
+    for (const r of rows) byStatus[r.status] = r.n;
+    const [q] = await tx
+      .select({ n: sql<number>`count(*)::int` })
+      .from(referrals)
+      .where(and(eq(referrals.verifierId, userId), eq(referrals.status, "BOOKED")));
+    return { byStatus, queue: q?.n ?? 0 };
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Detail referral
+// ---------------------------------------------------------------------------
+
+export interface ReferralDetail {
+  id: string;
+  status: ReferralStatus;
+  leadDate: string;
+  productName: string;
+  customerNickname: string | null;
+  customerPhone: string | null;
+  cif: string | null;
+  accountNumber: string | null;
+  applicationNumber: string | null;
+  notes: string | null;
+  possibleDuplicate: boolean;
+  cancelReason: string | null;
+  referrer: { id: string; name: string };
+  processor: { id: string; name: string };
+  verifier: { id: string; name: string } | null;
+  createdByName: string;
+  timeline: Array<{
+    id: string;
+    transition: string;
+    fromStatus: ReferralStatus | null;
+    toStatus: ReferralStatus;
+    changedByName: string;
+    reason: string | null;
+    createdAt: Date;
+  }>;
+  verifications: Array<{ id: string; result: string; reason: string | null; verifierName: string; createdAt: Date }>;
+  /** Transitions the viewer may start now (buttons). The server re-checks every one. */
+  actions: TransitionId[];
+}
+
+/** Detail for a referral the viewer may see, or null (not found or hidden by RLS). */
+export async function getReferralDetail(
+  withUser: WithUser,
+  userId: string,
+  referralId: string,
+): Promise<ReferralDetail | null> {
+  if (!z.uuid().safeParse(referralId).success) return null;
+  return withUser(userId, async (tx) => {
+    const [r] = await tx
+      .select({
+        row: referrals,
+        productName: products.name,
+        referrerName: referrer.name,
+        processorName: processor.name,
+        verifierName: verifier.name,
+        createdByName: creator.name,
+      })
+      .from(referrals)
+      .innerJoin(products, eq(products.id, referrals.productId))
+      .innerJoin(referrer, eq(referrer.id, referrals.referrerId))
+      .innerJoin(processor, eq(processor.id, referrals.processorId))
+      .innerJoin(creator, eq(creator.id, referrals.createdBy))
+      .leftJoin(verifier, eq(verifier.id, referrals.verifierId))
+      .where(eq(referrals.id, referralId));
+    if (!r) return null;
+    const row = r.row;
+
+    const changer = alias(users, "changer");
+    const timeline = await tx
+      .select({
+        id: referralStatusLogs.id,
+        transition: referralStatusLogs.transition,
+        fromStatus: referralStatusLogs.fromStatus,
+        toStatus: referralStatusLogs.toStatus,
+        changedByName: changer.name,
+        reason: referralStatusLogs.reason,
+        createdAt: referralStatusLogs.createdAt,
+      })
+      .from(referralStatusLogs)
+      .innerJoin(changer, eq(changer.id, referralStatusLogs.changedBy))
+      .where(eq(referralStatusLogs.referralId, row.id))
+      .orderBy(asc(referralStatusLogs.createdAt), asc(referralStatusLogs.id));
+
+    const checker = alias(users, "checker");
+    const verifs = await tx
+      .select({
+        id: verifications.id,
+        result: verifications.result,
+        reason: verifications.reason,
+        verifierName: checker.name,
+        createdAt: verifications.createdAt,
+      })
+      .from(verifications)
+      .innerJoin(checker, eq(checker.id, verifications.verifierId))
+      .where(eq(verifications.referralId, row.id))
+      .orderBy(asc(verifications.createdAt));
+
+    const roles = await rolesOf(tx, userId);
+    const actions = availableTransitions({ id: userId, roles }, row);
+
+    return {
+      id: row.id,
+      status: row.status,
+      leadDate: row.leadDate,
+      productName: r.productName,
+      customerNickname: row.customerNickname,
+      customerPhone: row.customerPhone,
+      cif: row.cif,
+      accountNumber: row.accountNumber,
+      applicationNumber: row.applicationNumber,
+      notes: row.notes,
+      possibleDuplicate: row.possibleDuplicate,
+      cancelReason: row.cancelReason,
+      referrer: { id: row.referrerId, name: r.referrerName },
+      processor: { id: row.processorId, name: r.processorName },
+      verifier: row.verifierId && r.verifierName ? { id: row.verifierId, name: r.verifierName } : null,
+      createdByName: r.createdByName,
+      timeline,
+      verifications: verifs,
+      actions,
+    };
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Form options (Catat lead, ganti pemroses)
+// ---------------------------------------------------------------------------
+
+export interface PersonOption {
+  id: string;
+  name: string;
+  positionName: string;
+}
+
+export interface LeadFormOptions {
+  products: Array<{ id: string; name: string }>;
+  /** Active users holding the pemroses role. */
+  processors: PersonOption[];
+  /** Active users the viewer may record for; empty unless the viewer is a pemroses. */
+  referrers: PersonOption[];
+  canRecordForOthers: boolean;
+}
+
+async function activeUsersWithRole(tx: Tx, role?: AppRole): Promise<PersonOption[]> {
+  const base = tx
+    .selectDistinct({ id: users.id, name: users.name, positionName: positions.name, staffCode: users.staffCode })
+    .from(users)
+    .innerJoin(positions, eq(positions.code, users.positionCode));
+  const rows = role
+    ? await base
+        .innerJoin(positionRoles, eq(positionRoles.positionCode, users.positionCode))
+        .where(and(eq(users.active, true), eq(positionRoles.role, role)))
+        .orderBy(asc(users.staffCode))
+    : await base.where(eq(users.active, true)).orderBy(asc(users.staffCode));
+  return rows.map(({ id, name, positionName }) => ({ id, name, positionName }));
+}
+
+export async function getLeadFormOptions(withUser: WithUser, userId: string): Promise<LeadFormOptions> {
+  return withUser(userId, async (tx) => {
+    const roles = await rolesOf(tx, userId);
+    const canRecordForOthers = roles.includes("pemroses");
+    const productRows = await tx
+      .select({ id: products.id, name: products.name })
+      .from(products)
+      .where(eq(products.active, true))
+      .orderBy(asc(products.name));
+    return {
+      products: productRows,
+      processors: await activeUsersWithRole(tx, "pemroses"),
+      referrers: canRecordForOthers ? await activeUsersWithRole(tx) : [],
+      canRecordForOthers,
+    };
+  });
+}
+
+/** Active processors, for the T3 "ganti pemroses" picker. */
+export async function listProcessors(withUser: WithUser, userId: string): Promise<PersonOption[]> {
+  return withUser(userId, (tx) => activeUsersWithRole(tx, "pemroses"));
+}
+
+/** Products for the list filter. */
+export async function listProducts(withUser: WithUser, userId: string) {
+  return withUser(userId, (tx) =>
+    tx.select({ id: products.id, name: products.name }).from(products).orderBy(asc(products.name)),
+  );
+}
