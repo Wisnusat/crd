@@ -9,6 +9,8 @@ import { formatDate, formatDateTime } from "@/components/referral/format";
 import { getAttachmentPanel } from "@/server/attachments/service";
 import { ReferralActions } from "./referral-actions";
 import { Attachments } from "./attachments";
+import { ReassignVerifier } from "./reassign-verifier";
+import { listVerifierCandidates } from "@/server/referrals/dashboard";
 
 function formatSize(bytes: number): string {
   return bytes >= 1024 * 1024 ? `${(bytes / (1024 * 1024)).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
@@ -31,6 +33,8 @@ export default async function ReferralDetailPage({ params }: PageProps<"/referra
   if (!r) notFound();
   const processors = r.actions.includes("T3") ? await listProcessors(withUser, user.id) : [];
   const panel = await getAttachmentPanel(withUser, user.id, r.id);
+  // Empty unless the viewer is a Branch Manager and the referral is BOOKED.
+  const verifierCandidates = r.status === "BOOKED" ? await listVerifierCandidates(withUser, user.id, r.id) : [];
 
   return (
     <section className="mx-auto w-full max-w-2xl">
@@ -77,6 +81,7 @@ export default async function ReferralDetailPage({ params }: PageProps<"/referra
         currentProcessorId={r.processor.id}
         knownCif={r.cif}
       />
+      {verifierCandidates.length > 0 && <ReassignVerifier referralId={r.id} candidates={verifierCandidates} />}
 
       <h2 className="mt-8 font-semibold">Riwayat status</h2>
       <ol className="mt-2 space-y-3 border-l border-neutral-200 pl-4 text-sm">

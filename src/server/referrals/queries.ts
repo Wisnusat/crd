@@ -31,7 +31,7 @@ const processor = alias(users, "processor");
 const verifier = alias(users, "verifier");
 const creator = alias(users, "creator");
 
-async function rolesOf(tx: Tx, userId: string): Promise<AppRole[]> {
+export async function rolesOf(tx: Tx, userId: string): Promise<AppRole[]> {
   const rows = await tx
     .select({ role: positionRoles.role })
     .from(users)
@@ -157,6 +157,14 @@ export interface QueueItem {
  * dashboard (T11). Queue age counts from the last entry into BOOKED, so a
  * resubmission after REVISI starts a fresh SLA clock.
  */
+/** When a referral last entered BOOKED (T5 or T8): the start of its queue age. */
+export function enteredQueueAtSql() {
+  return sql<Date>`coalesce(
+      (select max(l.created_at) from ${referralStatusLogs} l
+        where l.referral_id = ${referrals.id} and l.to_status = 'BOOKED'),
+      ${referrals.bookedAt}, ${referrals.createdAt})`.mapWith((v: string | Date) => new Date(v));
+}
+
 export async function listVerificationQueue(
   withUser: WithUser,
   userId: string,
@@ -169,10 +177,7 @@ export async function listVerificationQueue(
       .where(eq(appConfig.key, "verification_sla_business_days"));
     const slaDays = slaDaysFromConfig(cfg?.value);
 
-    const enteredQueueAt = sql<Date>`coalesce(
-      (select max(l.created_at) from ${referralStatusLogs} l
-        where l.referral_id = ${referrals.id} and l.to_status = 'BOOKED'),
-      ${referrals.bookedAt}, ${referrals.createdAt})`.mapWith((v: string | Date) => new Date(v));
+    const enteredQueueAt = enteredQueueAtSql();
 
     const rows = await tx
       .select({

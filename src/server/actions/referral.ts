@@ -10,11 +10,14 @@ import { withUser } from "@/db/client";
 import { requireUser } from "@/lib/auth/session";
 import {
   createLead,
+  decideDispute,
   fileDispute,
+  reassignVerifier,
   transitionReferral,
   type ActionResult,
   type TransitionOutput,
 } from "@/server/referrals/service";
+import type { DisputeDecision } from "@/domain/referral";
 
 export async function createLeadAction(input: unknown): Promise<ActionResult<{ referralId: string }>> {
   const user = await requireUser();
@@ -33,4 +36,21 @@ export async function transitionReferralAction(input: unknown): Promise<ActionRe
 export async function fileDisputeAction(input: unknown): Promise<ActionResult<{ disputeId: string }>> {
   const user = await requireUser();
   return fileDispute({ withUser }, user.id, input);
+}
+
+export async function decideDisputeAction(input: unknown): Promise<ActionResult<{ disputeId: string; decision: DisputeDecision }>> {
+  const user = await requireUser();
+  const res = await decideDispute({ withUser }, user.id, input);
+  if (res.ok) {
+    revalidatePath("/sengketa");
+    revalidatePath("/dashboard");
+  }
+  return res;
+}
+
+export async function reassignVerifierAction(input: unknown): Promise<ActionResult<{ referralId: string; verifierId: string }>> {
+  const user = await requireUser();
+  const res = await reassignVerifier({ withUser }, user.id, input);
+  if (res.ok) revalidatePath("/", "layout");
+  return res;
 }

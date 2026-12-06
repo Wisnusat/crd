@@ -29,6 +29,10 @@ import {
 } from "@/db/schema";
 import {
   checkCreateLead,
+  checkDisputeDecision,
+  checkVerifierReassign,
+  DISPUTE_DECISIONS,
+  type DisputeDecision,
   checkTransition,
   customerKey,
   isAppRole,
@@ -571,6 +575,156 @@ export async function fileDispute(
         details: { referralId: dup.referral_id },
       });
       return { ok: true as const, data: { disputeId } };
+    });
+  } catch (err) {
+    return toResult(err);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Branch Manager: putus sengketa, alihkan verifikator (T11)
+// ---------------------------------------------------------------------------
+
+export const decideDisputeSchema = z.object({
+  disputeId: z.uuid(),
+  decision: z.enum(DISPUTE_DECISIONS),
+  note: z.string().trim().min(1).max(500),
+});
+
+/**
+ * Decide an open dispute. "Pindahkan ke pengaju" replaces the referral's
+ * referrer_id with the claimant. Both rows change in one transaction, with an
+ * audit_logs row; referral status does not change, so no status log is written.
+ */
+export async function decideDispute(
+  deps: ServiceDeps,
+  actorId: string,
+  rawInput: unknown,
+): Promise<ActionResult<{ disputeId: string; decision: DisputeDecision }>> {
+  const parsed = decideDisputeSchema.safeParse(rawInput);
+  if (!parsed.success) {
+    const noteMissing = parsed.error.issues.some((i) => i.path[0] === "note");
+    return noteMissing
+      ? { ok: false, status: 400, code: "REASON_REQUIRED", message: "Catatan keputusan wajib diisi" }
+      : { ok: false, status: 400, code: "INVALID_INPUT", message: INVALID_INPUT };
+  }
+  const input = parsed.data;
+  const now = (deps.now ?? (() => new Date()))();
+
+  try {
+    return await deps.withUser(actorId, async (tx) => {
+      const actor = await requireActor(tx, actorId);
+      if (!actor.roles.includes("branch_manager")) fail(403, "FORBIDDEN", "Anda tidak berhak melakukan aksi ini");
+
+      const [dispute] = await tx.select().from(disputes).where(eq(disputes.id, input.disputeId));
+      if (!dispute) fail(404, "NOT_FOUND", "Sengketa tidak ditemukan");
+      const [row] = await tx.select().from(referrals).where(eq(referrals.id, dispute.referralId));
+      if (!row) fail(404, "NOT_FOUND", NOT_FOUND);
+      const claimant = await loadActiveUser(tx, dispute.claimantId);
+
+      const check = checkDisputeDecision({
+        actor,
+        dispute,
+        referral: row,
+        decision: input.decision,
+        claimantActive: claimant !== null,
+      });
+      if (!check.ok) fail(check.status, check.code, check.message);
+
+      const closed = await tx
+        .update(disputes)
+        .set({ status: input.decision, decisionNote: input.note, decidedBy: actor.id, decidedAt: now })
+        .where(and(eq(disputes.id, dispute.id), eq(disputes.status, "TERBUKA")));
+      if (closed.rowCount !== 1) fail(409, "CONFLICT", "Sengketa sudah berubah. Muat ulang halaman.");
+
+      const details: Record<string, unknown> = { referralId: row.id, decision: input.decision, note: input.note };
+      if (input.decision === "DIPINDAH_KE_PENGAJU") {
+        const moved = await tx
+          .update(referrals)
+          .set({ referrerId: dispute.claimantId, updatedAt: now })
+          .where(
+            and(eq(referrals.id, row.id), eq(referrals.status, row.status), eq(referrals.referrerId, row.referrerId)),
+          );
+        if (moved.rowCount !== 1) fail(409, "CONFLICT", "Referral sudah berubah. Muat ulang halaman.");
+        details.fromReferrer = row.referrerId;
+        details.toReferrer = dispute.claimantId;
+        await tx.insert(auditLogs).values({
+          userId: actor.id,
+          action: "referral.referrer_change",
+          entity: "referral",
+          entityId: row.id,
+          details: { from: row.referrerId, to: dispute.claimantId, disputeId: dispute.id },
+        });
+      }
+
+      await tx.insert(auditLogs).values({
+        userId: actor.id,
+        action: "dispute.decide",
+        entity: "dispute",
+        entityId: dispute.id,
+        details,
+      });
+      return { ok: true as const, data: { disputeId: dispute.id, decision: input.decision } };
+    });
+  } catch (err) {
+    return toResult(err);
+  }
+}
+
+export const reassignVerifierSchema = z.object({
+  referralId: z.uuid(),
+  verifierId: z.string().trim().min(1).max(100),
+  reason: z.string().trim().min(1).max(500),
+});
+
+/** Move a BOOKED referral to another eligible verifier (Branch Manager only). */
+export async function reassignVerifier(
+  deps: ServiceDeps,
+  actorId: string,
+  rawInput: unknown,
+): Promise<ActionResult<{ referralId: string; verifierId: string }>> {
+  const parsed = reassignVerifierSchema.safeParse(rawInput);
+  if (!parsed.success) {
+    const reasonMissing = parsed.error.issues.some((i) => i.path[0] === "reason");
+    return reasonMissing
+      ? { ok: false, status: 400, code: "REASON_REQUIRED", message: "Alasan wajib diisi" }
+      : { ok: false, status: 400, code: "INVALID_INPUT", message: INVALID_INPUT };
+  }
+  const input = parsed.data;
+  const now = (deps.now ?? (() => new Date()))();
+
+  try {
+    return await deps.withUser(actorId, async (tx) => {
+      const actor = await requireActor(tx, actorId);
+      if (!actor.roles.includes("branch_manager")) fail(403, "FORBIDDEN", "Anda tidak berhak melakukan aksi ini");
+
+      const [row] = await tx.select().from(referrals).where(eq(referrals.id, input.referralId));
+      if (!row) fail(404, "NOT_FOUND", NOT_FOUND);
+      const candidate = await loadActiveUser(tx, input.verifierId);
+
+      const check = checkVerifierReassign({ actor, referral: row, candidate });
+      if (!check.ok) fail(check.status, check.code, check.message);
+
+      const updated = await tx
+        .update(referrals)
+        .set({ verifierId: candidate!.id, updatedAt: now })
+        .where(
+          and(
+            eq(referrals.id, row.id),
+            eq(referrals.status, "BOOKED"),
+            row.verifierId === null ? sql`${referrals.verifierId} is null` : eq(referrals.verifierId, row.verifierId),
+          ),
+        );
+      if (updated.rowCount !== 1) fail(409, "CONFLICT", "Referral sudah berubah. Muat ulang halaman.");
+
+      await tx.insert(auditLogs).values({
+        userId: actor.id,
+        action: "referral.verifier_reassign",
+        entity: "referral",
+        entityId: row.id,
+        details: { from: row.verifierId, to: candidate!.id, reason: input.reason },
+      });
+      return { ok: true as const, data: { referralId: row.id, verifierId: candidate!.id } };
     });
   } catch (err) {
     return toResult(err);
