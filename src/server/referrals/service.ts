@@ -64,7 +64,7 @@ export type ActionResult<T> =
   | { ok: false; status: ErrorStatus; code: string; message: string; duplicate?: DuplicateInfo };
 
 /** Thrown inside the transaction to roll it back; turned into an ActionResult. */
-class ActionError extends Error {
+export class ActionError extends Error {
   constructor(
     readonly status: ErrorStatus,
     readonly code: string,
@@ -75,7 +75,7 @@ class ActionError extends Error {
   }
 }
 
-function fail(status: ErrorStatus, code: string, message: string, duplicate?: DuplicateInfo): never {
+export function fail(status: ErrorStatus, code: string, message: string, duplicate?: DuplicateInfo): never {
   throw new ActionError(status, code, message, duplicate);
 }
 
@@ -90,7 +90,7 @@ function pgCode(err: unknown): string | undefined {
 }
 
 /** Map any error to a safe result: no SQL, stack traces or internal ids reach the user. */
-function toResult(err: unknown): ActionResult<never> {
+export function toResult(err: unknown): ActionResult<never> {
   if (err instanceof ActionError) {
     return {
       ok: false,
