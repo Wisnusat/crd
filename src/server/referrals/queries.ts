@@ -13,11 +13,13 @@ import { and, asc, desc, eq, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { z } from "zod";
 import type { Tx, WithUser } from "@/db/client";
-import { positionRoles, positions, products, referralStatusLogs, referrals, users, verifications } from "@/db/schema";
+import { appConfig, positionRoles, positions, products, referralStatusLogs, referrals, users, verifications } from "@/db/schema";
 import {
   availableTransitions,
   isAppRole,
+  queueAge,
   REFERRAL_STATUSES,
+  slaDaysFromConfig,
   type AppRole,
   type ReferralStatus,
   type TransitionId,
@@ -126,6 +128,85 @@ export async function referralSummary(
       .from(referrals)
       .where(and(eq(referrals.verifierId, userId), eq(referrals.status, "BOOKED")));
     return { byStatus, queue: q?.n ?? 0 };
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Antrean verifikasi (T10)
+// ---------------------------------------------------------------------------
+
+export interface QueueItem {
+  id: string;
+  productName: string;
+  customerNickname: string | null;
+  phoneMasked: string | null;
+  cifMasked: string | null;
+  accountMasked: string | null;
+  referrerName: string;
+  processorName: string;
+  /** When the referral last entered BOOKED (T5 or T8). */
+  enteredQueueAt: Date;
+  businessDaysWaiting: number;
+  overdue: boolean;
+  possibleDuplicate: boolean;
+}
+
+/**
+ * BOOKED referrals assigned to the viewer as verifier, oldest first. Only the
+ * viewer's own assignments: Branch Manager oversight of other queues is the
+ * dashboard (T11). Queue age counts from the last entry into BOOKED, so a
+ * resubmission after REVISI starts a fresh SLA clock.
+ */
+export async function listVerificationQueue(
+  withUser: WithUser,
+  userId: string,
+  now: Date = new Date(),
+): Promise<{ slaDays: number; items: QueueItem[] }> {
+  return withUser(userId, async (tx) => {
+    const [cfg] = await tx
+      .select({ value: appConfig.value })
+      .from(appConfig)
+      .where(eq(appConfig.key, "verification_sla_business_days"));
+    const slaDays = slaDaysFromConfig(cfg?.value);
+
+    const enteredQueueAt = sql<Date>`coalesce(
+      (select max(l.created_at) from ${referralStatusLogs} l
+        where l.referral_id = ${referrals.id} and l.to_status = 'BOOKED'),
+      ${referrals.bookedAt}, ${referrals.createdAt})`.mapWith((v: string | Date) => new Date(v));
+
+    const rows = await tx
+      .select({
+        id: referrals.id,
+        productName: products.name,
+        customerNickname: referrals.customerNickname,
+        customerPhone: referrals.customerPhone,
+        cif: referrals.cif,
+        accountNumber: referrals.accountNumber,
+        referrerName: referrer.name,
+        processorName: processor.name,
+        possibleDuplicate: referrals.possibleDuplicate,
+        enteredQueueAt,
+      })
+      .from(referrals)
+      .innerJoin(products, eq(products.id, referrals.productId))
+      .innerJoin(referrer, eq(referrer.id, referrals.referrerId))
+      .innerJoin(processor, eq(processor.id, referrals.processorId))
+      .where(and(eq(referrals.verifierId, userId), eq(referrals.status, "BOOKED")))
+      .orderBy(asc(enteredQueueAt), asc(referrals.id))
+      .limit(LIST_LIMIT);
+
+    const items = rows.map(({ customerPhone, cif, accountNumber, ...r }) => {
+      const age = queueAge(r.enteredQueueAt, now, slaDays);
+      return {
+        ...r,
+        phoneMasked: maskTail(customerPhone),
+        cifMasked: maskTail(cif),
+        accountMasked: maskTail(accountNumber),
+        businessDaysWaiting: age.businessDays,
+        overdue: age.overdue,
+      };
+    });
+    return { slaDays, items };
   });
 }
 
