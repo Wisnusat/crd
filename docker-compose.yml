@@ -11,7 +11,7 @@ services:
       PGTZ: Asia/Jakarta
     ports:
       # Bound to localhost only: no external access.
-      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+      - "127.0.0.1:${POSTGRES_PORT:-5433}:5432"
     volumes:
       - branchx_pgdata:/var/lib/postgresql/data
     healthcheck:
