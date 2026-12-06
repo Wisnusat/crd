@@ -28,3 +28,7 @@ export const OK: RuleResult = { ok: true };
 export function deny(status: 400 | 403 | 409, code: string, message: string): RuleResult {
   return { ok: false, status, code, message };
 }
+
+export function isAppRole(value: string): value is AppRole {
+  return (APP_ROLES as readonly string[]).includes(value);
+}

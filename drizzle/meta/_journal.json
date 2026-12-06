@@ -36,6 +36,13 @@
       "when": 1796566417074,
       "tag": "0004_auth_role_rls",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796567233622,
+      "tag": "0005_referral_action_helpers",
+      "breakpoints": true
     }
   ]
 }
