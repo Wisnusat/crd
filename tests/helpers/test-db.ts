@@ -10,6 +10,8 @@ import { runMigrations } from "../../scripts/migrate";
 process.loadEnvFile?.(".env");
 
 export interface TestDb {
+  /** Owner connection string of the throwaway database. */
+  ownerUrl: string;
   owner: pg.Pool;
   app: pg.Pool;
   appDb: Db;
@@ -57,6 +59,7 @@ export async function createTestDb(): Promise<TestDb> {
   const { db: authDb, pool: auth } = createDb(testAuthUrl);
 
   return {
+    ownerUrl: testOwnerUrl,
     owner,
     app,
     appDb,
