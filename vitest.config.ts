@@ -8,5 +8,8 @@ export default defineConfig({
   test: {
     environment: "node",
     include: ["tests/**/*.test.ts"],
+    // Test files share one Postgres cluster and the cluster-wide branchx_app
+    // role; running them one at a time avoids concurrent ALTER ROLE errors.
+    fileParallelism: false,
   },
 });

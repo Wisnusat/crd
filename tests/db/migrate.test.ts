@@ -3,44 +3,20 @@
  * Creates a throwaway database, applies every migration in drizzle/, checks
  * the result, then drops the database. Needs Postgres from docker compose.
  */
-import { randomBytes } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { drizzle } from "drizzle-orm/node-postgres";
-import { migrate } from "drizzle-orm/node-postgres/migrator";
-import { Client, Pool } from "pg";
+import type pg from "pg";
+import { createTestDb, type TestDb } from "../helpers/test-db";
 
-process.loadEnvFile?.(".env");
-const ownerUrl = process.env.DATABASE_URL_OWNER;
-if (!ownerUrl) throw new Error("DATABASE_URL_OWNER is not set in .env");
-
-const dbName = `branchx_migrate_test_${randomBytes(4).toString("hex")}`;
-const testUrl = (() => {
-  const u = new URL(ownerUrl);
-  u.pathname = `/${dbName}`;
-  return u.toString();
-})();
-
-let pool: Pool;
-
-async function admin(query: string) {
-  const client = new Client({ connectionString: ownerUrl });
-  await client.connect();
-  try {
-    await client.query(query);
-  } finally {
-    await client.end();
-  }
-}
+let t: TestDb;
+let pool: pg.Pool;
 
 beforeAll(async () => {
-  await admin(`CREATE DATABASE "${dbName}"`);
-  pool = new Pool({ connectionString: testUrl });
-  await migrate(drizzle(pool), { migrationsFolder: "drizzle" });
+  t = await createTestDb();
+  pool = t.owner;
 }, 60_000);
 
 afterAll(async () => {
-  await pool?.end();
-  await admin(`DROP DATABASE IF EXISTS "${dbName}" WITH (FORCE)`);
+  await t?.drop();
 });
 
 describe("migrations from an empty database", () => {
