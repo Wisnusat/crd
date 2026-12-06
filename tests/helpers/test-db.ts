@@ -14,6 +14,9 @@ export interface TestDb {
   app: pg.Pool;
   appDb: Db;
   withUser: WithUser;
+  /** Better Auth's role (branchx_auth) on the same throwaway database. */
+  auth: pg.Pool;
+  authDb: Db;
   drop: () => Promise<void>;
 }
 
@@ -36,25 +39,33 @@ async function adminQuery(ownerUrl: string, query: string): Promise<void> {
 export async function createTestDb(): Promise<TestDb> {
   const ownerUrl = process.env.DATABASE_URL_OWNER;
   const appUrl = process.env.DATABASE_URL;
-  if (!ownerUrl || !appUrl) throw new Error("DATABASE_URL_OWNER and DATABASE_URL must be set");
+  const authUrl = process.env.AUTH_DATABASE_URL;
+  if (!ownerUrl || !appUrl || !authUrl) {
+    throw new Error("DATABASE_URL_OWNER, DATABASE_URL and AUTH_DATABASE_URL must be set");
+  }
 
   const dbName = `branchx_test_${randomBytes(4).toString("hex")}`;
   await adminQuery(ownerUrl, `CREATE DATABASE "${dbName}"`);
 
   const testOwnerUrl = withDatabase(ownerUrl, dbName);
   const testAppUrl = withDatabase(appUrl, dbName);
-  await runMigrations(testOwnerUrl, testAppUrl);
+  const testAuthUrl = withDatabase(authUrl, dbName);
+  await runMigrations(testOwnerUrl, testAppUrl, testAuthUrl);
 
   const owner = new pg.Pool({ connectionString: testOwnerUrl });
   const { db: appDb, pool: app } = createDb(testAppUrl);
+  const { db: authDb, pool: auth } = createDb(testAuthUrl);
 
   return {
     owner,
     app,
     appDb,
     withUser: makeWithUser(appDb),
+    auth,
+    authDb,
     drop: async () => {
       await app.end();
+      await auth.end();
       await owner.end();
       await adminQuery(ownerUrl, `DROP DATABASE IF EXISTS "${dbName}" WITH (FORCE)`);
     },

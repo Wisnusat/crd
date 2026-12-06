@@ -9,14 +9,23 @@ import pg from "pg";
 
 process.loadEnvFile?.(".env");
 
-export async function runMigrations(ownerUrl: string, appUrl: string): Promise<void> {
-  const app = new URL(appUrl);
-  const appUser = decodeURIComponent(app.username);
-  const appPassword = decodeURIComponent(app.password);
-  if (appUser !== "branchx_app") {
-    throw new Error("DATABASE_URL must connect as branchx_app");
+function loginFor(url: string, expectedRole: string, envName: string): string {
+  const u = new URL(url);
+  if (decodeURIComponent(u.username) !== expectedRole) {
+    throw new Error(`${envName} must connect as ${expectedRole}`);
   }
-  if (!appPassword) throw new Error("DATABASE_URL must include a password");
+  const password = decodeURIComponent(u.password);
+  if (!password) throw new Error(`${envName} must include a password`);
+  return password;
+}
+
+export async function runMigrations(
+  ownerUrl: string,
+  appUrl: string,
+  authUrl: string,
+): Promise<void> {
+  const appPassword = loginFor(appUrl, "branchx_app", "DATABASE_URL");
+  const authPassword = loginFor(authUrl, "branchx_auth", "AUTH_DATABASE_URL");
 
   const pool = new pg.Pool({ connectionString: ownerUrl });
   try {
@@ -25,6 +34,9 @@ export async function runMigrations(ownerUrl: string, appUrl: string): Promise<v
     try {
       await client.query(
         `ALTER ROLE branchx_app LOGIN PASSWORD ${client.escapeLiteral(appPassword)}`,
+      );
+      await client.query(
+        `ALTER ROLE branchx_auth LOGIN PASSWORD ${client.escapeLiteral(authPassword)}`,
       );
     } finally {
       client.release();
@@ -38,12 +50,13 @@ const isMain = import.meta.url === `file://${process.argv[1]}`;
 if (isMain) {
   const ownerUrl = process.env.DATABASE_URL_OWNER;
   const appUrl = process.env.DATABASE_URL;
-  if (!ownerUrl || !appUrl) {
-    console.error("DATABASE_URL_OWNER and DATABASE_URL must be set in .env");
+  const authUrl = process.env.AUTH_DATABASE_URL;
+  if (!ownerUrl || !appUrl || !authUrl) {
+    console.error("DATABASE_URL_OWNER, DATABASE_URL and AUTH_DATABASE_URL must be set in .env");
     process.exit(1);
   }
-  runMigrations(ownerUrl, appUrl)
-    .then(() => console.log("Migrations applied; branchx_app login enabled."))
+  runMigrations(ownerUrl, appUrl, authUrl)
+    .then(() => console.log("Migrations applied; branchx_app and branchx_auth logins enabled."))
     .catch((err: unknown) => {
       console.error("Migration failed:", err instanceof Error ? err.message : err);
       process.exit(1);
