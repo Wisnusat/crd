@@ -16,7 +16,20 @@ BEGIN
 END
 $$;
 --> statement-breakpoint
-ALTER ROLE branchx_app NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION;
+-- Refuse a pre-existing role with dangerous attributes. A check, not ALTER
+-- ROLE: on Supabase the migration role is not superuser and may not change
+-- SUPERUSER/REPLICATION attributes.
+DO $$
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM pg_roles
+    WHERE rolname = 'branchx_app'
+      AND (rolsuper OR rolbypassrls OR rolcreatedb OR rolcreaterole OR rolinherit OR rolreplication)
+  ) THEN
+    RAISE EXCEPTION 'branchx_app must be NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION';
+  END IF;
+END
+$$;
 --> statement-breakpoint
 
 -- ---------------------------------------------------------------------------

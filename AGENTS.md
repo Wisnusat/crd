@@ -29,8 +29,10 @@ It records product referrals from all 23 branch staff, verifies them inside the 
 - **No real data.** Never add real customer data, real staff names, account numbers,
   or files from the bank (e.g. `*.xlsx` dashboards) to the repo, seed, tests, or fixtures.
   Dummy phone numbers start with `0800`, dummy account numbers with `999`.
-- **No external calls.** No third-party APIs, analytics, telemetry, CDNs at runtime,
-  or cloud services. Everything runs locally (Postgres in Docker, files in `storage/`).
+- **No external calls** except Supabase. No third-party APIs, analytics, telemetry or
+  CDNs at runtime. The only cloud service is Supabase: Postgres (via its pooler) and a
+  private Storage bucket, both reached from the server only. The Supabase Data API
+  and Supabase Auth are not used. Tests run on local Postgres in Docker.
 - **Out of scope:** KPI analysis, dashboard reconciliation, integration with core banking
   or head-office systems, payments. Do not build them.
 - **Secrets** come from `.env` only. Never hard-code passwords, keys, or connection strings.
@@ -69,7 +71,7 @@ It records product referrals from all 23 branch staff, verifies them inside the 
 
 ## Stack and conventions
 
-- Next.js (App Router) + TypeScript strict, Postgres 16 (Docker Compose), Drizzle ORM,
+- Next.js (App Router) + TypeScript strict, Postgres on Supabase (Docker Compose for tests), Drizzle ORM,
   Better Auth (email + password), Zod, Tailwind + shadcn/ui, react-hook-form, Vitest.
 - DB names snake_case, TS camelCase. Referral status is a Postgres enum:
   `LEAD, DIPROSES, BOOKED, REVISI, TERVERIFIKASI, BATAL`.
@@ -80,8 +82,8 @@ It records product referrals from all 23 branch staff, verifies them inside the 
 ## Commands
 
 ```bash
-docker compose up -d      # start Postgres
-npm run db:migrate        # apply migrations incl. RLS
+docker compose up -d      # start local Postgres (tests only)
+npm run db:migrate        # apply migrations incl. RLS to Supabase, create bucket
 npm run db:seed           # load dummy data
 npm run dev               # http://localhost:3000
 npm test                  # Vitest

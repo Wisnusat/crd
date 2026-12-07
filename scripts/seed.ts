@@ -226,7 +226,10 @@ async function insertRows(client: pg.PoolClient, table: string, rows: Row[]): Pr
 
 function assertLocal(url: string): void {
   const host = new URL(url).hostname;
-  if (!["localhost", "127.0.0.1", "::1"].includes(host)) {
+  // A remote host (the Supabase project) must be named exactly in
+  // SEED_ALLOWED_HOST: an opt-in, so a stray URL is never seeded by accident.
+  const allowed = process.env.SEED_ALLOWED_HOST;
+  if (!["localhost", "127.0.0.1", "::1"].includes(host) && host !== allowed) {
     throw new Error(`Refusing to seed non-local database host "${host}"`);
   }
   if (process.env.NODE_ENV === "production") throw new Error("Refusing to seed with NODE_ENV=production");

@@ -39,11 +39,13 @@ async function adminQuery(ownerUrl: string, query: string): Promise<void> {
 }
 
 export async function createTestDb(): Promise<TestDb> {
-  const ownerUrl = process.env.DATABASE_URL_OWNER;
-  const appUrl = process.env.DATABASE_URL;
-  const authUrl = process.env.AUTH_DATABASE_URL;
+  // Tests create and drop whole databases: they use their own TEST_* URLs
+  // (local Docker) and never fall back to the app's Supabase project.
+  const ownerUrl = process.env.TEST_DATABASE_URL_OWNER;
+  const appUrl = process.env.TEST_DATABASE_URL;
+  const authUrl = process.env.TEST_AUTH_DATABASE_URL;
   if (!ownerUrl || !appUrl || !authUrl) {
-    throw new Error("DATABASE_URL_OWNER, DATABASE_URL and AUTH_DATABASE_URL must be set");
+    throw new Error("TEST_DATABASE_URL_OWNER, TEST_DATABASE_URL and TEST_AUTH_DATABASE_URL must be set");
   }
 
   const dbName = `branchx_test_${randomBytes(4).toString("hex")}`;

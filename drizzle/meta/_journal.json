@@ -64,6 +64,13 @@
       "when": 1796590000000,
       "tag": "0008_processor_records_on_behalf",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1796600000000,
+      "tag": "0009_supabase_api_lockdown",
+      "breakpoints": true
     }
   ]
 }

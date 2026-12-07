@@ -1,7 +1,9 @@
 /**
- * Evidence files on local disk (T09). Files live in STORAGE_DIR, outside
- * public/, so Next.js never serves them; they are read only by the
- * access-checked download route.
+ * Evidence files (T09). Two drivers, chosen by STORAGE_DRIVER:
+ * - "supabase": a private Supabase Storage bucket, reached only from the
+ *   server with the service-role key. The bucket is never public, so files
+ *   are read only by the access-checked download route.
+ * - "local": STORAGE_DIR on disk, outside public/ (tests and offline dev).
  *
  * Keys are random UUIDs plus an extension chosen from the detected type. A
  * key from the database is re-validated before it touches the file system,
@@ -61,10 +63,90 @@ export function createFileStorage(dir: string): FileStorage {
   };
 }
 
+export interface SupabaseStorageConfig {
+  /** Project URL, e.g. https://<ref>.supabase.co */
+  url: string;
+  /** Service-role key. Server only: never send it to the browser. */
+  serviceKey: string;
+  bucket: string;
+}
+
+/** Files in a private Supabase Storage bucket, via its REST API. */
+export function createSupabaseStorage(config: SupabaseStorageConfig): FileStorage {
+  const base = `${config.url.replace(/\/+$/, "")}/storage/v1`;
+  const bucket = encodeURIComponent(config.bucket);
+  const headers = { authorization: `Bearer ${config.serviceKey}`, apikey: config.serviceKey };
+
+  function objectUrl(key: string): string {
+    if (!isStorageKey(key)) throw new Error("invalid storage key");
+    return `${base}/object/${bucket}/${key}`;
+  }
+
+  async function fail(op: string, res: Response): Promise<never> {
+    // Body may describe the bucket; keep it in server logs only.
+    const body = await res.text().catch(() => "");
+    throw new Error(`storage ${op} failed: HTTP ${res.status} ${body.slice(0, 200)}`);
+  }
+
+  return {
+    newKey: (type) => `${randomUUID()}.${EXTENSION[type]}`,
+    async write(key, bytes) {
+      const res = await fetch(objectUrl(key), {
+        method: "POST",
+        // "x-upsert: false": never overwrite an existing object.
+        headers: { ...headers, "content-type": "application/octet-stream", "x-upsert": "false" },
+        body: Buffer.from(bytes),
+      });
+      if (!res.ok) await fail("write", res);
+    },
+    async read(key) {
+      const res = await fetch(objectUrl(key), { headers });
+      if (res.ok) return Buffer.from(await res.arrayBuffer());
+      // Storage answers a missing object with 404, or 400 + "not_found".
+      if (res.status === 404) return null;
+      if (res.status === 400) {
+        const body = await res.text().catch(() => "");
+        if (/not[_ ]found/i.test(body)) return null;
+        throw new Error(`storage read failed: HTTP 400 ${body.slice(0, 200)}`);
+      }
+      return fail("read", res);
+    },
+    async remove(key) {
+      if (!isStorageKey(key)) throw new Error("invalid storage key");
+      // Bulk delete ignores missing objects.
+      const res = await fetch(`${base}/object/${bucket}`, {
+        method: "DELETE",
+        headers: { ...headers, "content-type": "application/json" },
+        body: JSON.stringify({ prefixes: [key] }),
+      });
+      if (!res.ok) await fail("remove", res);
+    },
+  };
+}
+
+/** Supabase settings from .env, or an error naming what is missing. */
+export function supabaseStorageConfigFromEnv(env: NodeJS.ProcessEnv = process.env): SupabaseStorageConfig {
+  const url = env.SUPABASE_URL;
+  const serviceKey = env.SUPABASE_SERVICE_ROLE_KEY;
+  const bucket = env.SUPABASE_STORAGE_BUCKET;
+  if (!url || !serviceKey || !bucket) {
+    throw new Error("SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY and SUPABASE_STORAGE_BUCKET must be set");
+  }
+  return { url, serviceKey, bucket };
+}
+
 let defaultStorage: FileStorage | undefined;
 
-/** Storage in STORAGE_DIR (default ./storage). */
+/** Storage chosen by STORAGE_DRIVER ("supabase" or "local"). No silent default. */
 export function getFileStorage(): FileStorage {
-  defaultStorage ??= createFileStorage(process.env.STORAGE_DIR || "./storage");
+  if (defaultStorage) return defaultStorage;
+  const driver = process.env.STORAGE_DRIVER;
+  if (driver === "supabase") {
+    defaultStorage = createSupabaseStorage(supabaseStorageConfigFromEnv());
+  } else if (driver === "local") {
+    defaultStorage = createFileStorage(process.env.STORAGE_DIR || "./storage");
+  } else {
+    throw new Error('STORAGE_DRIVER must be "supabase" or "local"');
+  }
   return defaultStorage;
 }
