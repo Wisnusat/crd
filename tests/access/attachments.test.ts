@@ -26,6 +26,8 @@ const HTML = new TextEncoder().encode("<script>alert(1)</script>");
 // R5: Security 1 -> CSR 1, DIPROSES. R6: Teller 2 -> CSR 1, REVISI, verifier BOS.
 const R5 = "00000000-0000-4000-8000-000000000005";
 const R6 = "00000000-0000-4000-8000-000000000006";
+// R7: Teller 1 -> CSR 1, LEAD, recorded by Teller 1.
+const R7 = "00000000-0000-4000-8000-000000000007";
 
 let t: TestDb;
 let dir: string;
@@ -41,7 +43,9 @@ beforeAll(async () => {
       ('${R5}', '${U.security1}', '${U.csr1}', NULL, '${U.csr1}', '${PRODUCT_ID}',
        '0800-1111-0005', '080011110005', '080011110005', 'DIPROSES'),
       ('${R6}', '${U.teller2}', '${U.csr1}', '${U.bos}', '${U.teller2}', '${PRODUCT_ID}',
-       '0800-1111-0006', '080011110006', '080011110006', 'REVISI');
+       '0800-1111-0006', '080011110006', '080011110006', 'REVISI'),
+      ('${R7}', '${U.teller1}', '${U.csr1}', NULL, '${U.teller1}', '${PRODUCT_ID}',
+       '0800-1111-0007', '080011110007', '080011110007', 'LEAD');
   `);
   dir = await mkdtemp(path.join(tmpdir(), "branchx-storage-"));
   deps = { withUser: t.withUser, storage: createFileStorage(dir) };
@@ -115,9 +119,39 @@ describe("T09 upload", () => {
     expect(await upload(U.inactive, R5, PNG)).toMatchObject({ ok: false, status: 403 });
   });
 
-  it("no upload in LEAD or BOOKED (409)", async () => {
-    expect(await upload(U.csr1, R.r1, PNG)).toMatchObject({ ok: false, status: 409 }); // LEAD
-    expect(await upload(U.teller1, R.r2, PNG)).toMatchObject({ ok: false, status: 409 }); // BOOKED
+  it("no upload in BOOKED (409)", async () => {
+    expect(await upload(U.teller1, R.r2, PNG)).toMatchObject({ ok: false, status: 409 });
+  });
+
+  it("the lead's recorder may upload and delete evidence while LEAD", async () => {
+    // r1: recorded by CSR 1 on behalf of Security 1, status LEAD.
+    const res = await upload(U.csr1, R.r1, PNG);
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect((await deleteAttachment(deps, U.csr1, res.data.attachmentId)).ok).toBe(true);
+  });
+
+  it("in LEAD, others than the recorder cannot upload", async () => {
+    // r1 referrer (not the recorder) is refused.
+    expect(await upload(U.security1, R.r1, PNG)).toMatchObject({ ok: false, status: 403 });
+    // R7: Teller 1 recorded own lead for CSR 1; the processor waits until DIPROSES.
+    expect((await upload(U.teller1, R7, PNG)).ok).toBe(true);
+    expect(await upload(U.csr1, R7, PNG)).toMatchObject({ ok: false, status: 409 });
+  });
+
+  it("RLS blocks a direct insert by a LEAD party who did not record the lead", async () => {
+    const err = await t
+      .withUser(U.csr1, (tx) =>
+        tx.execute(
+          sql`insert into referral_attachments (referral_id, storage_key, original_name, mime_type, size_bytes, uploaded_by)
+              values (${R7}, 'y', 'y', 'image/png', 1, ${U.security1})`,
+        ),
+      )
+      .then(
+        () => "",
+        (e: { cause?: { message?: string } }) => e.cause?.message ?? "",
+      );
+    expect(err).toMatch(/row-level security/);
   });
 
   it("RLS blocks a direct insert by a non-processor", async () => {
@@ -184,7 +218,7 @@ describe("T09 delete", () => {
     expect(await deleteAttachment(deps, U.csr1, att.id)).toMatchObject({ ok: true });
     expect(await rowsOf(R6)).toHaveLength(0);
     expect(await readdir(dir)).not.toContain(att.storage_key);
-    const { rows } = await t.owner.query(`select count(*)::int as n from audit_logs where action = 'attachment.delete'`);
+    const { rows } = await t.owner.query(`select count(*)::int as n from audit_logs where action = 'attachment.delete' and entity_id = $1`, [R6]);
     expect(rows[0].n).toBe(1);
   });
 

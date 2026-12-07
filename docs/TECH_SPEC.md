@@ -34,7 +34,7 @@ REVISI berputar kembali ke BOOKED sampai bukti diterima; BATAL bisa dicapai dari
 
 | # | Dari | Ke | Siapa | Syarat dan efek |
 | --- | --- | --- | --- | --- |
-| T1 | (baru) | LEAD | Perujuk, atau pemroses atas nama perujuk | Lolos cek duplikat; perujuk dan pemroses tujuan wajib diisi |
+| T1 | (baru) | LEAD | Perujuk, pemroses atas nama perujuk (bila diproses sendiri), atau admin (bbc) atas nama perujuk | Lolos cek duplikat; perujuk = pencatat (kecuali dicatat pemroses/bbc atas nama lain); pemroses boleh dipilih, default = pencatat bila berperan pemroses, selain itu BFTM aktif pertama |
 | T2 | LEAD | DIPROSES | Pemroses tujuan | — |
 | T3 | LEAD | LEAD (ganti pemroses) | Perujuk atau Branch Manager | Pemroses baru harus berperan pemroses |
 | T4 | LEAD, DIPROSES | BATAL | Perujuk, pemroses, atau Branch Manager | Alasan wajib |
@@ -105,7 +105,7 @@ Aplikasi punya lima peran. Satu user bisa memegang beberapa peran sekaligus, dan
 | Aksi | perujuk | pemroses | verifikator | branch\_manager | bbc |
 | --- | --- | --- | --- | --- | --- |
 | Catat lead atas nama sendiri (T1) | ✓ | ✓ | ✓ | ✓ | ✓ |
-| Catat lead atas nama perujuk lain (T1) | ✗ | ✓ | ✗ | ✗ | ✗ |
+| Catat lead atas nama perujuk lain (T1) | ✗ | ✓ (harus diproses sendiri) | ✗ | ✗ | ✓ |
 | Lihat referral | Sebagai perujuk | + yang ia proses | + yang ditugaskan kepadanya | Semua | Semua (baca saja) |
 | Ambil lead, Booked, perbaiki bukti (T2, T5, T8) | ✗ | Hanya sebagai pemroses | ✗ | ✗ | ✗ |
 | Ganti pemroses (T3) | Hanya miliknya | ✗ | ✗ | ✓ | ✗ |
@@ -252,7 +252,7 @@ Fase 1 selesai jika 20 kriteria di bawah lulus sebagai test otomatis; kriteria b
 | AC-04 | Lead tanpa CIF dan tanpa no. HP | Disimpan | Ditolak dengan pesan “Isi CIF atau no. HP nasabah” |
 | AC-05 | Sudah ada referral aktif dengan no. HP `+62 812-0000-1111` dan produk Tabungan | User lain mencatat `081200001111` untuk Tabungan | Ditolak sebagai duplikat, nama perujuk pertama dan tanggal tampil, tombol Ajukan sengketa tersedia |
 | AC-06 | Referral yang sama berstatus BATAL | User mencatat ulang nasabah dan produk itu | Diterima |
-| AC-07 | CSR login | Mencatat lead atas nama Security 1 | Perujuk = Security 1, dan audit log mencatat CSR sebagai pembuat |
+| AC-07 | Admin (BBC) atau pemroses (CSR) login | Mencatat lead atas nama Security 1 | Perujuk = Security 1, dan audit log mencatat pencatat sebagai pembuat |
 | AC-08 | Referral DIPROSES | Pemroses menandai BOOKED tanpa no. rekening, CIF, dan no. aplikasi | Ditolak |
 | AC-09 | Referral DIPROSES diproses CSR | Pemroses menandai BOOKED dengan no. rekening | Status BOOKED, verifikator = BOS |
 | AC-10 | Referral dengan BOS sebagai perujuk dan CSR sebagai pemroses | Menjadi BOOKED | Verifikator = Branch Manager |

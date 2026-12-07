@@ -4,8 +4,10 @@
  * - The file type comes from the first bytes of the file (magic bytes), never
  *   from the file name or the browser-supplied MIME type.
  * - Limits (size, count, allowed types) come from app_config and are passed in.
- * - Only the processor may add or remove evidence, and only while the
- *   referral is DIPROSES (before Booked, T5) or REVISI (fixing evidence, T8).
+ * - Only the processor may add or remove evidence while the referral is
+ *   DIPROSES (before Booked, T5) or REVISI (fixing evidence, T8).
+ * - While the referral is still LEAD, the person who recorded the lead
+ *   (created_by) may add or remove evidence, so it can be attached at intake.
  */
 import type { ReferralStatus } from "@/domain/referral";
 
@@ -59,6 +61,8 @@ export type AttachmentCheck =
 export interface UploadCheckInput {
   actorId: string;
   processorId: string;
+  /** Who recorded the lead (referrals.created_by). */
+  createdBy: string;
   status: ReferralStatus;
   /** Files already attached to the referral. */
   existingCount: number;
@@ -93,8 +97,16 @@ export function checkUpload(input: UploadCheckInput): AttachmentCheck {
 
 export type EditCheck = { ok: true } | { ok: false; status: 403 | 409; code: string; message: string };
 
-/** Only the processor, only while DIPROSES or REVISI. */
-export function checkEdit(input: { actorId: string; processorId: string; status: ReferralStatus }): EditCheck {
+export interface EditCheckInput {
+  actorId: string;
+  processorId: string;
+  createdBy: string;
+  status: ReferralStatus;
+}
+
+/** The lead's recorder while LEAD; otherwise only the processor, only while DIPROSES or REVISI. */
+export function checkEdit(input: EditCheckInput): EditCheck {
+  if (input.status === "LEAD" && input.actorId === input.createdBy) return { ok: true };
   if (input.actorId !== input.processorId) {
     return { ok: false, status: 403, code: "FORBIDDEN", message: "Hanya pemroses yang bisa mengubah lampiran" };
   }
@@ -103,7 +115,7 @@ export function checkEdit(input: { actorId: string; processorId: string; status:
       ok: false,
       status: 409,
       code: "INVALID_STATE",
-      message: "Lampiran hanya bisa diubah saat status Diproses atau Revisi",
+      message: "Lampiran hanya bisa diubah saat status Lead, Diproses, atau Revisi",
     };
   }
   return { ok: true };

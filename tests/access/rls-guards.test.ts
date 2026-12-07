@@ -161,6 +161,24 @@ describe("row-level write guards", () => {
       ))).toMatch(/row-level security/);
   });
 
+  it("a processor cannot record a lead on behalf of someone else for another processor", async () => {
+    expect(await pgErrorOf(t.withUser(U.csr1, (tx) =>
+        tx.execute(sql`
+          insert into referrals (referrer_id, processor_id, created_by, product_id, customer_phone_normalized, customer_key)
+          values (${U.security1}, ${U.teller1}, ${U.csr1}, '00000000-0000-4000-9000-000000000001', '080099990003', '080099990003')`),
+      ))).toMatch(/row-level security/);
+  });
+
+  it("a processor can record a lead on behalf of someone else when they are the processor", async () => {
+    const n = await t.withUser(U.csr1, async (tx) => {
+      const res = await tx.execute(sql`
+        insert into referrals (referrer_id, processor_id, created_by, product_id, customer_phone_normalized, customer_key)
+        values (${U.security1}, ${U.csr1}, ${U.csr1}, '00000000-0000-4000-9000-000000000001', '080099990004', '080099990004')`);
+      return res.rowCount;
+    });
+    expect(n).toBe(1);
+  });
+
   it("created_by cannot be spoofed to another user", async () => {
     expect(await pgErrorOf(t.withUser(U.csr1, (tx) =>
         tx.execute(sql`

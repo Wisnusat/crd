@@ -13,7 +13,7 @@ const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0]);
 const PDF = new TextEncoder().encode("%PDF-1.7\n");
 const HTML = new TextEncoder().encode("<html><script>alert(1)</script>");
 
-const base = { actorId: "p", processorId: "p", status: "DIPROSES" as const, existingCount: 0, limits: DEFAULT_LIMITS };
+const base = { actorId: "p", processorId: "p", createdBy: "c", status: "DIPROSES" as const, existingCount: 0, limits: DEFAULT_LIMITS };
 
 describe("sniffFileType", () => {
   it("detects JPG, PNG and PDF by magic bytes", () => {
@@ -64,9 +64,15 @@ describe("checkUpload", () => {
 
 describe("checkEdit", () => {
   it("only lets the processor edit in DIPROSES or REVISI", () => {
-    expect(checkEdit({ actorId: "p", processorId: "p", status: "DIPROSES" }).ok).toBe(true);
-    expect(checkEdit({ actorId: "v", processorId: "p", status: "REVISI" })).toMatchObject({ status: 403 });
-    expect(checkEdit({ actorId: "p", processorId: "p", status: "BOOKED" })).toMatchObject({ status: 409 });
+    expect(checkEdit({ actorId: "p", processorId: "p", createdBy: "c", status: "DIPROSES" }).ok).toBe(true);
+    expect(checkEdit({ actorId: "v", processorId: "p", createdBy: "c", status: "REVISI" })).toMatchObject({ status: 403 });
+    expect(checkEdit({ actorId: "p", processorId: "p", createdBy: "c", status: "BOOKED" })).toMatchObject({ status: 409 });
+  });
+  it("lets the lead's recorder edit while LEAD, and only then", () => {
+    expect(checkEdit({ actorId: "c", processorId: "p", createdBy: "c", status: "LEAD" }).ok).toBe(true);
+    expect(checkEdit({ actorId: "p", processorId: "p", createdBy: "c", status: "LEAD" })).toMatchObject({ status: 409 });
+    expect(checkEdit({ actorId: "x", processorId: "p", createdBy: "c", status: "LEAD" })).toMatchObject({ status: 403 });
+    expect(checkEdit({ actorId: "c", processorId: "p", createdBy: "c", status: "DIPROSES" })).toMatchObject({ status: 403 });
   });
 });
 

@@ -9,7 +9,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createTestDb, type TestDb } from "../helpers/test-db";
 import { insertFixtures, PRODUCT_ID, R, U } from "../helpers/fixtures";
-import { createLead, transitionReferral, type ServiceDeps } from "@/server/referrals/service";
+import { createLead, takeAndBookReferral, transitionReferral, type ServiceDeps } from "@/server/referrals/service";
 import { referrals } from "@/db/schema";
 
 let t: TestDb;
@@ -105,14 +105,31 @@ describe("T1 create lead", () => {
     expect(again.ok).toBe(true);
   });
 
-  it("AC-07: CSR records on behalf of Security 1; audit log records CSR as creator", async () => {
-    const id = await lead(U.csr1, { referrerId: U.security1, customerPhone: "0800-3000-0007", processorId: U.csr1 });
+  it("AC-07: admin (bbc) records on behalf of Security 1; audit log records admin as creator", async () => {
+    const id = await lead(U.bbc, { referrerId: U.security1, customerPhone: "0800-3000-0007", processorId: U.csr1 });
+    expect(await row(id)).toMatchObject({ referrer_id: U.security1, processor_id: U.csr1, created_by: U.bbc });
+    const { audit } = await logsOf(id);
+    expect(audit).toMatchObject([{ user_id: U.bbc, action: "referral.T1", details: { onBehalfOf: U.security1 } }]);
+  });
+
+  it("AC-07: processor (csr1) records on behalf of Security 1 when processing themselves", async () => {
+    const id = await lead(U.csr1, { referrerId: U.security1, customerPhone: "0800-3000-0013", processorId: U.csr1 });
     expect(await row(id)).toMatchObject({ referrer_id: U.security1, processor_id: U.csr1, created_by: U.csr1 });
     const { audit } = await logsOf(id);
     expect(audit).toMatchObject([{ user_id: U.csr1, action: "referral.T1", details: { onBehalfOf: U.security1 } }]);
   });
 
-  it("only a processor may record on behalf of someone else, and must process it", async () => {
+  it("a processor records own lead without picking: referrer and processor are themselves", async () => {
+    const id = await lead(U.csr1, { customerPhone: "0800-3000-0011" });
+    expect(await row(id)).toMatchObject({ referrer_id: U.csr1, processor_id: U.csr1, created_by: U.csr1 });
+  });
+
+  it("a referrer-only user without a processor pick is routed to BFTM", async () => {
+    const id = await lead(U.security1, { customerPhone: "0800-3000-0012" });
+    expect(await row(id)).toMatchObject({ referrer_id: U.security1, processor_id: U.bftm });
+  });
+
+  it("non-admin cannot record on behalf of someone else for another processor", async () => {
     const asSecurity = await createLead(deps, U.security1, {
       productId: PRODUCT_ID, referrerId: U.teller2, customerPhone: "0800-3000-0008", processorId: U.csr1,
     });
@@ -224,6 +241,36 @@ describe("T2–T9 transitions", () => {
 
   it("BATAL is final", async () => {
     expect(await move(U.bm, id, "LEAD", { newProcessorId: U.teller1 })).toMatchObject({ ok: false, status: 409 });
+  });
+
+  it("fast-track takeAndBookReferral executes T2+T5 atomically with full logs", async () => {
+    const fastId = await lead(U.csr1, { customerPhone: "0800-4000-0099", processorId: U.csr1 });
+    expect(await takeAndBookReferral(deps, U.teller2, { referralId: fastId, ...booking })).toMatchObject({ ok: false, status: 404 });
+    expect(await takeAndBookReferral(deps, U.csr1, { referralId: fastId, productConfirmed: true })).toMatchObject({ ok: false, status: 400, code: "BOOKING_ID_REQUIRED" });
+    const res = await takeAndBookReferral(deps, U.csr1, { referralId: fastId, ...booking });
+    expect(res).toMatchObject({ ok: true, data: { status: "BOOKED", transition: "T5" } });
+    expect(await row(fastId)).toMatchObject({ status: "BOOKED", verifier_id: U.bos });
+    const logs = await logsOf(fastId);
+    expect(logs.status.map((s) => s.transition)).toEqual(["T1", "T2", "T5"]);
+    expect(logs.audit.map((a) => a.action)).toEqual(["referral.T1", "referral.T2", "referral.T5"]);
+  });
+
+  it("T8 allows fixing booking identifiers during REVISI and rejects clearing all IDs", async () => {
+    const revId = await lead(U.teller2, { customerPhone: "0800-4000-0098", processorId: U.csr1 });
+    await move(U.csr1, revId, "DIPROSES");
+    await move(U.csr1, revId, "BOOKED", { accountNumber: "9990009999", productConfirmed: true });
+    await move(U.bos, revId, "REVISI", { reason: "No. rekening salah" });
+    expect(await move(U.csr1, revId, "BOOKED", { accountNumber: "", cif: "", applicationNumber: "" })).toMatchObject({
+      ok: false,
+      status: 400,
+      code: "BOOKING_ID_REQUIRED",
+    });
+    expect(await move(U.csr1, revId, "BOOKED", { accountNumber: "9990008888", applicationNumber: "APP-88" })).toMatchObject({
+      ok: true,
+      data: { transition: "T8", status: "BOOKED" },
+    });
+    const { rows } = await t.owner.query(`select account_number, application_number from referrals where id = $1`, [revId]);
+    expect(rows[0]).toEqual({ account_number: "9990008888", application_number: "APP-88" });
   });
 });
 

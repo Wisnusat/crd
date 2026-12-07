@@ -136,6 +136,24 @@ async function loadActiveUser(tx: Tx, userId: string): Promise<UserWithRoles | n
   return { id: first.id, name: first.name, positionCode: first.positionCode, roles };
 }
 
+/** Position that processes leads from staff who cannot process their own. */
+export const DEFAULT_PROCESSOR_POSITION = "BFTM";
+
+/**
+ * Processor used when the form leaves it empty: the actor themselves when they
+ * hold the pemroses role, otherwise the first active BFTM (by staff code).
+ */
+async function resolveDefaultProcessor(tx: Tx, actor: UserWithRoles): Promise<string | null> {
+  if (actor.roles.includes("pemroses")) return actor.id;
+  const [row] = await tx
+    .select({ id: users.id })
+    .from(users)
+    .where(and(eq(users.positionCode, DEFAULT_PROCESSOR_POSITION), eq(users.active, true)))
+    .orderBy(users.staffCode)
+    .limit(1);
+  return row?.id ?? null;
+}
+
 async function requireActor(tx: Tx, actorId: string): Promise<UserWithRoles> {
   return (await loadActiveUser(tx, actorId)) ?? fail(403, "FORBIDDEN", "Anda tidak berhak melakukan aksi ini");
 }
@@ -192,8 +210,9 @@ const userId = z.string().trim().min(1).max(100);
 
 export const createLeadSchema = z.object({
   productId: z.uuid(),
-  processorId: userId,
-  /** Omit to record for yourself. Only a processor may record for someone else. */
+  /** Omit to assign automatically (see resolveDefaultProcessor). */
+  processorId: userId.nullish(),
+  /** Omit to record for yourself. Allowed for admin (bbc) or pemroses (self-processing). */
   referrerId: userId.nullish(),
   customerNickname: optionalText(100),
   customerPhone: optionalText(30),
@@ -231,7 +250,8 @@ export async function createLead(
     return await deps.withUser(actorId, async (tx) => {
       const actor = await requireActor(tx, actorId);
       const referrerId = input.referrerId ?? actor.id;
-      const processor = await loadActiveUser(tx, input.processorId);
+      const processorId = input.processorId ?? (await resolveDefaultProcessor(tx, actor));
+      const processor = processorId ? await loadActiveUser(tx, processorId) : null;
 
       const rule = checkCreateLead({
         actor,
@@ -268,7 +288,7 @@ export async function createLead(
         .insert(referrals)
         .values({
           referrerId,
-          processorId: input.processorId,
+          processorId: processor!.id,
           createdBy: actor.id,
           productId: input.productId,
           customerNickname: input.customerNickname,
@@ -386,6 +406,55 @@ async function clawback(tx: Tx, row: ReferralRow, now: Date) {
   return entries;
 }
 
+async function prepareBookingFields(
+  tx: Tx,
+  row: ReferralRow,
+  input: { accountNumber: string | null; cif: string | null; applicationNumber: string | null },
+  now: Date,
+  options: { allowCifReplace?: boolean } = {},
+): Promise<{
+  set: Partial<typeof referrals.$inferInsert>;
+  details: Record<string, unknown>;
+}> {
+  if (!options.allowCifReplace && row.cif !== null && input.cif !== null && input.cif !== row.cif) {
+    fail(400, "CIF_MISMATCH", "CIF berbeda dengan yang sudah tercatat");
+  }
+  const nextCif = options.allowCifReplace ? input.cif : (row.cif ?? input.cif);
+  const nextAccount = options.allowCifReplace ? input.accountNumber : (input.accountNumber ?? row.accountNumber);
+  const nextApplication = options.allowCifReplace
+    ? input.applicationNumber
+    : (input.applicationNumber ?? row.applicationNumber);
+
+  if (!nextAccount && !nextCif && !nextApplication) {
+    fail(400, "BOOKING_ID_REQUIRED", "Isi minimal satu: no. rekening, CIF, atau no. aplikasi");
+  }
+
+  const verifierId = row.verifierId ?? (await pickVerifier(tx, row));
+  const shouldCheckDup = nextCif !== null && nextCif !== row.cif;
+  const dup = shouldCheckDup ? await findDuplicate(tx, nextCif, row.productId) : null;
+  const possibleDuplicate = shouldCheckDup
+    ? isPossibleDuplicateAtBooking(
+        { id: row.id, productId: row.productId, cifBefore: row.cif },
+        nextCif,
+        dup && dup.referral_id !== row.id
+          ? [{ id: dup.referral_id, customerKey: nextCif, productId: row.productId, status: "LEAD" }]
+          : [],
+      )
+    : row.possibleDuplicate;
+
+  const set: Partial<typeof referrals.$inferInsert> = {
+    accountNumber: nextAccount,
+    applicationNumber: nextApplication,
+    cif: nextCif,
+    bookedAt: now,
+    verifierId,
+    possibleDuplicate,
+  };
+  const details: Record<string, unknown> = { verifierId };
+  if (possibleDuplicate) details.possibleDuplicate = true;
+  return { set, details };
+}
+
 export interface TransitionOutput {
   referralId: string;
   transition: TransitionId;
@@ -400,6 +469,7 @@ export async function transitionReferral(
   const parsed = transitionSchema.safeParse(rawInput);
   if (!parsed.success) return { ok: false, status: 400, code: "INVALID_INPUT", message: INVALID_INPUT };
   const input = parsed.data;
+  const rawObj = (rawInput && typeof rawInput === "object" ? rawInput : {}) as Record<string, unknown>;
   const now = (deps.now ?? (() => new Date()))();
 
   try {
@@ -436,22 +506,24 @@ export async function transitionReferral(
           set.cancelReason = input.reason;
           break;
         case "T5": {
-          if (row.cif !== null && input.cif !== null && input.cif !== row.cif) {
-            fail(400, "CIF_MISMATCH", "CIF berbeda dengan yang sudah tercatat");
+          const booking = await prepareBookingFields(tx, row, input, now);
+          Object.assign(set, booking.set);
+          Object.assign(details, booking.details);
+          break;
+        }
+        case "T8": {
+          const hasEditedIds =
+            "accountNumber" in rawObj || "cif" in rawObj || "applicationNumber" in rawObj;
+          if (hasEditedIds) {
+            const merged = {
+              accountNumber: "accountNumber" in rawObj ? input.accountNumber : row.accountNumber,
+              cif: "cif" in rawObj ? input.cif : row.cif,
+              applicationNumber: "applicationNumber" in rawObj ? input.applicationNumber : row.applicationNumber,
+            };
+            const booking = await prepareBookingFields(tx, row, merged, now, { allowCifReplace: true });
+            Object.assign(set, booking.set);
+            if (booking.set.possibleDuplicate) details.possibleDuplicate = true;
           }
-          set.accountNumber = input.accountNumber ?? row.accountNumber;
-          set.applicationNumber = input.applicationNumber ?? row.applicationNumber;
-          set.cif = row.cif ?? input.cif;
-          set.bookedAt = now;
-          set.verifierId = await pickVerifier(tx, row);
-          const dup = input.cif && row.cif === null ? await findDuplicate(tx, input.cif, row.productId) : null;
-          set.possibleDuplicate = isPossibleDuplicateAtBooking(
-            { id: row.id, productId: row.productId, cifBefore: row.cif },
-            input.cif,
-            dup ? [{ id: dup.referral_id, customerKey: input.cif!, productId: row.productId, status: "LEAD" }] : [],
-          );
-          details.verifierId = set.verifierId;
-          if (set.possibleDuplicate) details.possibleDuplicate = true;
           break;
         }
         case "T6":
@@ -496,6 +568,85 @@ export async function transitionReferral(
         details,
       });
       return { ok: true as const, data: { referralId: row.id, transition: t, status: input.to } };
+    });
+  } catch (err) {
+    return toResult(err);
+  }
+}
+
+export const takeAndBookSchema = z.object({
+  referralId: z.uuid(),
+  accountNumber: optionalText(30),
+  cif: optionalText(30),
+  applicationNumber: optionalText(50),
+  productConfirmed: z.boolean(),
+});
+export type TakeAndBookInput = z.input<typeof takeAndBookSchema>;
+
+/**
+ * Fast-track for the assigned processor while a referral is still LEAD:
+ * executes T2 (LEAD -> DIPROSES) and T5 (DIPROSES -> BOOKED) atomically in one
+ * transaction, preserving both status and audit log rows.
+ */
+export async function takeAndBookReferral(
+  deps: ServiceDeps,
+  actorId: string,
+  rawInput: unknown,
+): Promise<ActionResult<TransitionOutput>> {
+  const parsed = takeAndBookSchema.safeParse(rawInput);
+  if (!parsed.success) return { ok: false, status: 400, code: "INVALID_INPUT", message: INVALID_INPUT };
+  const input = parsed.data;
+  const now = (deps.now ?? (() => new Date()))();
+
+  try {
+    return await deps.withUser(actorId, async (tx) => {
+      const actor = await requireActor(tx, actorId);
+      const [row] = await tx.select().from(referrals).where(eq(referrals.id, input.referralId));
+      if (!row) return fail(404, "NOT_FOUND", NOT_FOUND);
+
+      const t2 = checkTransition({ actor, referral: row, to: "DIPROSES" });
+      if (!t2.ok) return fail(t2.status, t2.code, t2.message);
+
+      const t5 = checkTransition({
+        actor,
+        referral: { ...row, status: "DIPROSES" },
+        to: "BOOKED",
+        payload: input,
+      });
+      if (!t5.ok) return fail(t5.status, t5.code, t5.message);
+
+      const booking = await prepareBookingFields(tx, row, input, now);
+
+      const took = await tx
+        .update(referrals)
+        .set({ status: "DIPROSES", updatedAt: now })
+        .where(and(eq(referrals.id, row.id), eq(referrals.status, "LEAD")));
+      if (took.rowCount !== 1) fail(409, "CONFLICT", "Status referral sudah berubah. Muat ulang halaman.");
+
+      await writeLogs(tx, {
+        referralId: row.id,
+        actorId: actor.id,
+        transition: "T2",
+        from: "LEAD",
+        to: "DIPROSES",
+      });
+
+      const booked = await tx
+        .update(referrals)
+        .set({ ...booking.set, status: "BOOKED", updatedAt: now })
+        .where(and(eq(referrals.id, row.id), eq(referrals.status, "DIPROSES")));
+      if (booked.rowCount !== 1) fail(409, "CONFLICT", "Status referral sudah berubah. Muat ulang halaman.");
+
+      await writeLogs(tx, {
+        referralId: row.id,
+        actorId: actor.id,
+        transition: "T5",
+        from: "DIPROSES",
+        to: "BOOKED",
+        details: booking.details,
+      });
+
+      return { ok: true as const, data: { referralId: row.id, transition: "T5", status: "BOOKED" } };
     });
   } catch (err) {
     return toResult(err);

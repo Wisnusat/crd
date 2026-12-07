@@ -24,7 +24,7 @@ export default async function VerificationQueuePage() {
           {items.map((r) => (
             <li key={r.id}>
               <Link
-                href={`/referral/${r.id}`}
+                href={`/referral/${r.id}?from=verifikasi`}
                 className={`block px-3 py-3 hover:bg-neutral-50 ${r.overdue ? "border-l-4 border-red-500" : ""}`}
               >
                 <div className="flex items-start justify-between gap-2">

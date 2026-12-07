@@ -39,12 +39,12 @@ describe("Catat lead layout", () => {
     expect(pageSource).toMatch(/\bmax-w-md\b/);
   });
 
-  it("AC-20: a referrer only has to fill product, phone or CIF, and processor", () => {
+  it("AC-20: a referrer only has to fill product and phone or CIF (processor has smart auto-default)", () => {
     const required = (formSource.match(/<span className="text-red-600">\*<\/span>/g) ?? []).length;
-    // Produk, Pemroses tujuan, and Alasan sengketa (only in the duplicate notice).
-    expect(required).toBe(3);
+    // Produk and Alasan sengketa (only in the duplicate notice); Pemroses tujuan is optional with auto-default.
+    expect(required).toBe(2);
     const fields = formSource.match(/<(input|select|textarea)\b/g) ?? [];
-    // 7 controls on the lead form + 1 dispute reason textarea.
-    expect(fields.length).toBeLessThanOrEqual(8);
+    // 8 controls on the lead form (incl. optional evidence files) + 1 dispute reason textarea.
+    expect(fields.length).toBeLessThanOrEqual(9);
   });
 });

@@ -7,8 +7,10 @@ import { createTestDb, type TestDb } from "../helpers/test-db";
 import { insertFixtures, PRODUCT_ID, R, U } from "../helpers/fixtures";
 import {
   getLeadFormOptions,
+  getNextVerificationQueue,
   getReferralDetail,
   listFilterSchema,
+  listMyDisputes,
   listMyReferrals,
   referralSummary,
 } from "@/server/referrals/queries";
@@ -67,10 +69,17 @@ describe("Referral saya (list)", () => {
     ).toHaveLength(2);
   });
 
-  it("summary counts my referrals per status and my verification queue", async () => {
+  it("summary counts my referrals per status, split by role, and verification queue", async () => {
     const bos = await referralSummary(t.withUser, U.bos);
     expect(bos.byStatus.BOOKED).toBe(1);
     expect(bos.queue).toBe(1);
+    expect(bos.isVerifier).toBe(true);
+    expect(bos.isProcessor).toBe(false);
+
+    const csr = await referralSummary(t.withUser, U.csr1);
+    expect(csr.isProcessor).toBe(true);
+    expect(csr.asProcessor.LEAD).toBe(1);
+    expect(csr.asReferrer.LEAD).toBe(0);
   });
 });
 
@@ -105,26 +114,44 @@ describe("Detail referral", () => {
 });
 
 describe("Catat lead form options", () => {
-  it("a referrer-only user cannot pick another referrer", async () => {
+  it("referrer-only user can pick target processor but cannot record for others", async () => {
     const o = await getLeadFormOptions(t.withUser, U.security1);
     expect(o.canRecordForOthers).toBe(false);
+    expect(o.canPickAnyProcessor).toBe(false);
+    expect(o.isProcessor).toBe(false);
     expect(o.referrers).toEqual([]);
+    expect(o.processors.map((u) => u.id)).toEqual(expect.arrayContaining([U.csr1, U.bftm, U.teller1, U.teller2]));
     expect(o.products.map((p) => p.id)).toEqual([PRODUCT_ID]);
   });
 
-  it("AC-07: a processor may pick another referrer", async () => {
+  it("processor can record on behalf of others (self-processed) and sees referrers", async () => {
     const o = await getLeadFormOptions(t.withUser, U.csr1);
     expect(o.canRecordForOthers).toBe(true);
+    expect(o.canPickAnyProcessor).toBe(false);
+    expect(o.isProcessor).toBe(true);
+    expect(o.referrers.map((u) => u.id)).toContain(U.security1);
+  });
+
+  it("AC-07: the admin (bbc) may pick another referrer and any processor", async () => {
+    const o = await getLeadFormOptions(t.withUser, U.bbc);
+    expect(o.canRecordForOthers).toBe(true);
+    expect(o.canPickAnyProcessor).toBe(true);
     expect(o.referrers.map((u) => u.id)).toContain(U.security1);
     expect(o.referrers.map((u) => u.id)).not.toContain(U.inactive);
   });
 
   it("lists only active users with the pemroses role as processors", async () => {
-    const ids = (await getLeadFormOptions(t.withUser, U.security1)).processors.map((u) => u.id);
+    const ids = (await getLeadFormOptions(t.withUser, U.bbc)).processors.map((u) => u.id);
     expect(ids).toEqual(expect.arrayContaining([U.csr1, U.bftm, U.teller1, U.teller2]));
     expect(ids).not.toContain(U.security1);
     expect(ids).not.toContain(U.bos);
     expect(ids).not.toContain(U.bm);
+  });
+
+  it("getNextVerificationQueue excludes the current referral and returns remaining count", async () => {
+    const q = await getNextVerificationQueue(t.withUser, U.bm, R.r3);
+    expect(q.nextId).toBe(R.r4);
+    expect(q.remaining).toBe(1);
   });
 });
 
@@ -155,6 +182,12 @@ describe("Ajukan sengketa", () => {
       res.data.disputeId,
     ]);
     expect(audit.rows).toEqual([{ user_id: U.teller1, action: "dispute.create" }]);
+
+    // Claimant can track their open dispute without leaking hidden referral details.
+    const mine = await listMyDisputes(t.withUser, U.teller1);
+    expect(mine).toMatchObject([
+      { id: res.data.disputeId, referralId: null, productName: null, status: "TERBUKA", reason: r1Customer.reason },
+    ]);
   });
 
   it("rejects a second open dispute by the same user", async () => {

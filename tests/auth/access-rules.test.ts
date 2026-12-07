@@ -19,7 +19,7 @@ describe("route access", () => {
     const hrefs = visibleNav(SECURITY).map((i) => i.href);
     expect(hrefs).not.toContain("/verifikasi");
     expect(hrefs.some((h) => h.startsWith("/admin"))).toBe(false);
-    expect(hrefs).toEqual(["/", "/referral", "/referral/baru"]);
+    expect(hrefs).toEqual(["/", "/referral", "/referral/baru", "/reward"]);
   });
 
   it("open screens are available to every logged-in user", () => {

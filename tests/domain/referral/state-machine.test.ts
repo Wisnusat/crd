@@ -204,13 +204,14 @@ describe("T1 create lead", () => {
   it("AC-04: rejected without CIF and phone", () => {
     expect(checkCreateLead({ actor: referrer, referrerId: "sec1", processor: target, phone: " ", cif: "" })).toMatchObject({ ok: false, status: 400, message: "Isi CIF atau no. HP nasabah" });
   });
-  it("AC-07: processor records on behalf of another referrer", () => {
-    expect(checkCreateLead({ actor: processor, referrerId: "sec1", processor: target, phone: "080011112222" }).ok).toBe(true);
+  it("AC-07: admin (bbc) records on behalf of another referrer with any processor", () => {
+    expect(checkCreateLead({ actor: bbc, referrerId: "sec1", processor: target, phone: "080011112222" }).ok).toBe(true);
   });
-  it("on behalf: actor must be the processor", () => {
+  it("AC-07: processor records on behalf of another referrer when they are the processor", () => {
+    expect(checkCreateLead({ actor: processor, referrerId: "sec1", processor: target, phone: "080011112222" }).ok).toBe(true);
     expect(checkCreateLead({ actor: otherProcessor, referrerId: "sec1", processor: target, phone: "080011112222" })).toMatchObject({ status: 403 });
   });
-  it.each([referrer, verifier, bm, bbc])("$id cannot record on behalf of others", (actor) => {
+  it.each([referrer, verifier, bm])("$id cannot record on behalf of others", (actor) => {
     expect(checkCreateLead({ actor, referrerId: "someone", processor: { id: actor.id, roles: actor.roles }, phone: "080011112222" })).toMatchObject({ status: 403 });
   });
   it.each([verifier, bm, bbc])("$id may record own lead", (actor) => {

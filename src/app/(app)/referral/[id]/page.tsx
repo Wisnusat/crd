@@ -2,7 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { withUser } from "@/db/client";
 import { requireUser } from "@/lib/auth/session";
-import { getReferralDetail, listProcessors } from "@/server/referrals/queries";
+import { getNextVerificationQueue, getReferralDetail, listProcessors } from "@/server/referrals/queries";
 import { StatusBadge } from "@/components/referral/status-badge";
 import { STATUS_LABEL } from "@/components/referral/status";
 import { formatDate, formatDateTime } from "@/components/referral/format";
@@ -25,9 +25,13 @@ function Field({ label, value }: { label: string; value: string | null | undefin
   );
 }
 
-export default async function ReferralDetailPage({ params }: PageProps<"/referral/[id]">) {
+export default async function ReferralDetailPage({ params, searchParams }: PageProps<"/referral/[id]">) {
   const user = await requireUser();
   const { id } = await params;
+  const sp = await searchParams;
+  const uploadFailed = sp.lampiran === "gagal";
+  const autoOpenBook = sp.aksi === "booked";
+  const from = sp.from === "verifikasi" ? "verifikasi" : sp.from === "dashboard" ? "dashboard" : "referral";
   // Hidden by RLS and missing look the same: never reveal that a referral exists.
   const r = await getReferralDetail(withUser, user.id, id);
   if (!r) notFound();
@@ -35,11 +39,20 @@ export default async function ReferralDetailPage({ params }: PageProps<"/referra
   const panel = await getAttachmentPanel(withUser, user.id, r.id);
   // Empty unless the viewer is a Branch Manager and the referral is BOOKED.
   const verifierCandidates = r.status === "BOOKED" ? await listVerifierCandidates(withUser, user.id, r.id) : [];
+  const canVerifyNow = r.actions.includes("T6") || r.actions.includes("T7");
+  const nextQueue = canVerifyNow ? await getNextVerificationQueue(withUser, user.id, r.id) : { nextId: null, remaining: 0 };
+
+  const backLink =
+    from === "verifikasi"
+      ? { href: "/verifikasi", label: "← Antrean verifikasi" }
+      : from === "dashboard"
+        ? { href: "/dashboard", label: "← Dashboard cabang" }
+        : { href: "/referral", label: "← Referral saya" };
 
   return (
     <section className="mx-auto w-full max-w-2xl">
-      <Link href="/referral" className="text-sm text-neutral-600 underline">
-        ← Referral saya
+      <Link href={backLink.href} className="text-sm text-neutral-600 underline">
+        {backLink.label}
       </Link>
       <div className="mt-2 flex items-start justify-between gap-2">
         <h1 className="min-w-0 text-xl font-semibold">
@@ -80,6 +93,11 @@ export default async function ReferralDetailPage({ params }: PageProps<"/referra
         processors={processors}
         currentProcessorId={r.processor.id}
         knownCif={r.cif}
+        knownAccountNumber={r.accountNumber}
+        knownApplicationNumber={r.applicationNumber}
+        autoOpenBook={autoOpenBook}
+        nextQueueId={nextQueue.nextId}
+        remainingQueue={nextQueue.remaining}
       />
       {verifierCandidates.length > 0 && <ReassignVerifier referralId={r.id} candidates={verifierCandidates} />}
 
@@ -115,6 +133,11 @@ export default async function ReferralDetailPage({ params }: PageProps<"/referra
       )}
 
       <h2 className="mt-8 font-semibold">Bukti</h2>
+      {uploadFailed && (
+        <p role="alert" className="mt-2 text-sm text-amber-700">
+          Lead tersimpan, tetapi sebagian lampiran gagal diunggah. Unggah ulang di bawah.
+        </p>
+      )}
       {panel && (
         <Attachments
           referralId={r.id}
@@ -124,6 +147,7 @@ export default async function ReferralDetailPage({ params }: PageProps<"/referra
           items={panel.items.map((a) => ({
             id: a.id,
             originalName: a.originalName,
+            mimeType: a.mimeType,
             sizeLabel: formatSize(a.sizeBytes),
             meta: `${a.uploadedByName} · ${formatDateTime(a.createdAt)}`,
           }))}

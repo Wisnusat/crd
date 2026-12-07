@@ -3,6 +3,8 @@
 import { useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { createLeadAction, fileDisputeAction } from "@/server/actions/referral";
+import { uploadAttachmentAction } from "@/server/actions/attachment";
+import { FilePicker } from "@/components/referral/file-picker";
 import type { LeadFormOptions } from "@/server/referrals/queries";
 import type { DuplicateInfo } from "@/server/referrals/service";
 import { formatDate } from "@/components/referral/format";
@@ -12,6 +14,9 @@ interface Props {
   options: LeadFormOptions;
   currentUserId: string;
 }
+
+const MAX_FILES = 3;
+const MAX_MB = 5;
 
 type Customer = { productId: string; customerPhone: string; cif: string };
 
@@ -31,10 +36,14 @@ export function LeadForm({ options, currentUserId }: Props) {
   const [duplicate, setDuplicate] = useState<(DuplicateInfo & { customer: Customer }) | null>(null);
   const [referrerId, setReferrerId] = useState(currentUserId);
   const [processorId, setProcessorId] = useState("");
+  const [files, setFiles] = useState<File[]>([]);
 
   const onBehalf = referrerId !== currentUserId;
+  const lockedToSelf = onBehalf && !options.canPickAnyProcessor;
+  const effectiveProcessorId = lockedToSelf ? currentUserId : processorId || null;
+  const canFastBook = options.isProcessor && (effectiveProcessorId === null || effectiveProcessorId === currentUserId);
 
-  async function onSubmit(event: FormEvent<HTMLFormElement>) {
+  async function submitLead(event: FormEvent<HTMLFormElement>, bookAfter: boolean) {
     event.preventDefault();
     setError(null);
     setDuplicate(null);
@@ -46,27 +55,53 @@ export function LeadForm({ options, currentUserId }: Props) {
     };
     if (!customer.productId) return setError("Pilih produk");
     if (!customer.cif && !customer.customerPhone) return setError("Isi CIF atau no. HP nasabah");
-    if (!processorId) return setError("Pilih pemroses tujuan");
+    if (files.length > MAX_FILES) return setError(`Maksimal ${MAX_FILES} lampiran`);
+    if (files.some((f) => f.size > MAX_MB * 1024 * 1024)) return setError(`Ukuran file maksimal ${MAX_MB} MB`);
 
     setPending(true);
     const res = await createLeadAction({
       ...customer,
-      processorId,
-      referrerId: onBehalf ? referrerId : null,
+      processorId: effectiveProcessorId,
+      referrerId: options.canRecordForOthers && onBehalf ? referrerId : null,
       customerNickname: text(form, "customerNickname"),
       notes: text(form, "notes"),
     });
-    setPending(false);
     if (res.ok) {
-      router.push(`/referral/${res.data.referralId}`);
+      const referralId = res.data.referralId;
+      // The lead is saved; evidence goes up one file at a time and the server
+      // re-checks each one. A failed file can be retried on the detail page.
+      let failed = 0;
+      for (const file of files) {
+        const upload = new FormData();
+        upload.set("referralId", referralId);
+        upload.set("file", file);
+        try {
+          if (!(await uploadAttachmentAction(upload)).ok) failed++;
+        } catch {
+          failed++;
+        }
+      }
+      const params = new URLSearchParams();
+      if (bookAfter) params.set("aksi", "booked");
+      if (failed) params.set("lampiran", "gagal");
+      const qs = params.toString();
+      router.push(`/referral/${referralId}${qs ? `?${qs}` : ""}`);
       return;
     }
+    setPending(false);
     if (res.duplicate) {
       setDuplicate({ ...res.duplicate, customer });
       return;
     }
     setError(res.message);
   }
+
+  function onSubmit(event: FormEvent<HTMLFormElement>) {
+    const submitter = (event.nativeEvent as SubmitEvent).submitter as HTMLButtonElement | null;
+    return submitLead(event, submitter?.value === "book");
+  }
+
+  const autoLabel = options.isProcessor ? "Otomatis (Saya sendiri)" : "Otomatis (BFTM)";
 
   return (
     <div className="space-y-4">
@@ -127,9 +162,11 @@ export function LeadForm({ options, currentUserId }: Props) {
               id="referrerId"
               value={referrerId}
               onChange={(e) => {
-                setReferrerId(e.target.value);
-                // A lead recorded for someone else must be processed by you (T1).
-                if (e.target.value !== currentUserId) setProcessorId(currentUserId);
+                const next = e.target.value;
+                setReferrerId(next);
+                if (next !== currentUserId && !options.canPickAnyProcessor) {
+                  setProcessorId(currentUserId);
+                }
               }}
               className={inputClass}
             >
@@ -144,28 +181,27 @@ export function LeadForm({ options, currentUserId }: Props) {
 
         <div>
           <label htmlFor="processorId" className={labelClass}>
-            Pemroses tujuan <span className="text-red-600">*</span>
+            Pemroses tujuan
           </label>
           <select
             id="processorId"
-            value={processorId}
+            value={lockedToSelf ? currentUserId : processorId}
+            disabled={lockedToSelf}
             onChange={(e) => setProcessorId(e.target.value)}
-            disabled={onBehalf}
-            required
-            className={`${inputClass} disabled:bg-neutral-100`}
+            className={inputClass}
           >
-            <option value="" disabled>
-              Pilih pemroses
-            </option>
+            {!lockedToSelf && <option value="">{autoLabel}</option>}
             {options.processors.map((u) => (
               <option key={u.id} value={u.id}>
-                {u.name} · {u.positionName}
+                {u.id === currentUserId ? `Saya sendiri (${u.name})` : `${u.name} · ${u.positionName}`}
               </option>
             ))}
           </select>
-          {onBehalf && (
-            <p className="mt-1 text-xs text-neutral-500">Lead atas nama perujuk lain Anda proses sendiri.</p>
-          )}
+          <p className="mt-1 text-xs text-neutral-500">
+            {lockedToSelf
+              ? "Lead atas nama perujuk lain otomatis Anda proses sendiri."
+              : "Opsional. Pilih langsung pemroses jika sudah diketahui, atau biarkan otomatis."}
+          </p>
         </div>
 
         <div>
@@ -175,15 +211,32 @@ export function LeadForm({ options, currentUserId }: Props) {
           <textarea id="notes" name="notes" rows={2} maxLength={1000} className={inputClass} />
         </div>
 
+        <div>
+          <label htmlFor="files" className={labelClass}>
+            Lampiran bukti
+          </label>
+          <FilePicker id="files" files={files} onChange={setFiles} maxFiles={MAX_FILES} disabled={pending} />
+          <p className="mt-1 text-xs text-neutral-500">
+            Opsional. JPG, PNG, atau PDF; maksimal {MAX_MB} MB per file, {MAX_FILES} file.
+          </p>
+        </div>
+
         {error && (
           <p role="alert" className="text-sm text-red-600">
             {error}
           </p>
         )}
 
-        <button type="submit" disabled={pending} className={`${primaryButton} w-full`}>
-          {pending ? "Menyimpan…" : "Simpan lead"}
-        </button>
+        <div className="space-y-2">
+          <button type="submit" name="intent" value="lead" disabled={pending} className={`${primaryButton} w-full`}>
+            {pending ? "Menyimpan…" : "Simpan lead"}
+          </button>
+          {canFastBook && (
+            <button type="submit" name="intent" value="book" disabled={pending} className={`${secondaryButton} w-full`}>
+              {pending ? "Menyimpan…" : "Simpan & lanjut tandai Booked"}
+            </button>
+          )}
+        </div>
       </form>
 
       {duplicate && <DuplicateNotice info={duplicate} />}

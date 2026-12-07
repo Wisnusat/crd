@@ -103,17 +103,27 @@ export async function uploadAttachment(
     return await deps.withUser(actorId, async (tx) => {
       await requireActiveActor(tx, actorId);
       const [seen] = await tx
-        .select({ id: referrals.id, processorId: referrals.processorId, status: referrals.status })
+        .select({
+          id: referrals.id,
+          processorId: referrals.processorId,
+          createdBy: referrals.createdBy,
+          status: referrals.status,
+        })
         .from(referrals)
         .where(eq(referrals.id, input.referralId));
       if (!seen) return fail(404, "NOT_FOUND", REFERRAL_NOT_FOUND);
 
-      const edit = checkEdit({ actorId, processorId: seen.processorId, status: seen.status });
+      const edit = checkEdit({ actorId, processorId: seen.processorId, createdBy: seen.createdBy, status: seen.status });
       if (!edit.ok) return fail(edit.status, edit.code, edit.message);
 
       // Lock the referral so concurrent uploads cannot pass the file-count check together.
       const [row] = await tx
-        .select({ id: referrals.id, processorId: referrals.processorId, status: referrals.status })
+        .select({
+          id: referrals.id,
+          processorId: referrals.processorId,
+          createdBy: referrals.createdBy,
+          status: referrals.status,
+        })
         .from(referrals)
         .where(eq(referrals.id, input.referralId))
         .for("update");
@@ -127,6 +137,7 @@ export async function uploadAttachment(
       const check = checkUpload({
         actorId,
         processorId: row.processorId,
+        createdBy: row.createdBy,
         status: row.status,
         existingCount: n,
         bytes: input.bytes,
@@ -193,6 +204,7 @@ export async function deleteAttachment(
           storageKey: referralAttachments.storageKey,
           uploadedBy: referralAttachments.uploadedBy,
           processorId: referrals.processorId,
+          createdBy: referrals.createdBy,
           status: referrals.status,
         })
         .from(referralAttachments)
@@ -200,7 +212,7 @@ export async function deleteAttachment(
         .where(eq(referralAttachments.id, attachmentId));
       if (!att) return fail(404, "NOT_FOUND", NOT_FOUND);
 
-      const edit = checkEdit({ actorId, processorId: att.processorId, status: att.status });
+      const edit = checkEdit({ actorId, processorId: att.processorId, createdBy: att.createdBy, status: att.status });
       if (!edit.ok) return fail(edit.status, edit.code, edit.message);
       if (att.uploadedBy !== actorId) {
         return fail(403, "FORBIDDEN", "Hanya pengunggah yang bisa menghapus lampiran ini");
@@ -255,7 +267,7 @@ export async function getAttachmentPanel(
   if (!z.uuid().safeParse(referralId).success) return null;
   return withUser(userId, async (tx) => {
     const [r] = await tx
-      .select({ processorId: referrals.processorId, status: referrals.status })
+      .select({ processorId: referrals.processorId, createdBy: referrals.createdBy, status: referrals.status })
       .from(referrals)
       .where(eq(referrals.id, referralId));
     if (!r) return null;
@@ -274,7 +286,12 @@ export async function getAttachmentPanel(
       .orderBy(asc(referralAttachments.createdAt), asc(referralAttachments.id));
     return {
       items,
-      canEdit: checkEdit({ actorId: userId, processorId: r.processorId, status: r.status as ReferralStatus }).ok,
+      canEdit: checkEdit({
+        actorId: userId,
+        processorId: r.processorId,
+        createdBy: r.createdBy,
+        status: r.status as ReferralStatus,
+      }).ok,
       limits: await loadLimits(tx),
     };
   });

@@ -1,13 +1,15 @@
 "use client";
 
-import { useRef, useState, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { deleteAttachmentAction, uploadAttachmentAction } from "@/server/actions/attachment";
 import { primaryButton, secondaryButton } from "@/components/referral/ui";
+import { FilePicker } from "@/components/referral/file-picker";
 
 export interface AttachmentView {
   id: string;
   originalName: string;
+  mimeType: string;
   sizeLabel: string;
   meta: string;
 }
@@ -21,39 +23,47 @@ interface Props {
 }
 
 /**
- * Evidence list with download links. The processor can add or remove files
- * while the referral is Diproses or Revisi; the server re-checks every
- * request (permission, state, size, count and real file type).
+ * Evidence list with inline preview and download links. The processor can
+ * add or remove files while Diproses or Revisi (and the lead recorder while
+ * Lead); the server re-checks every request.
  */
 export function Attachments({ referralId, items, canEdit, maxFiles, maxMb }: Props) {
   const router = useRouter();
-  const inputRef = useRef<HTMLInputElement>(null);
+  const [selected, setSelected] = useState<File[]>([]);
+  const [preview, setPreview] = useState<AttachmentView | null>(null);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const full = items.length >= maxFiles;
 
   async function onUpload(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const form = new FormData(event.currentTarget);
-    const file = form.get("file");
-    if (!(file instanceof File) || file.size === 0) {
+    if (selected.length === 0) {
       setError("Pilih file terlebih dahulu");
       return;
     }
-    if (file.size > maxMb * 1024 * 1024) {
+    if (selected.some((f) => f.size > maxMb * 1024 * 1024)) {
       setError(`Ukuran file maksimal ${maxMb} MB`);
       return;
     }
-    form.set("referralId", referralId);
     setPending(true);
     setError(null);
     try {
-      const res = await uploadAttachmentAction(form);
-      if (!res.ok) setError(res.message);
-      else {
-        if (inputRef.current) inputRef.current.value = "";
-        router.refresh();
+      const failed: File[] = [];
+      let message: string | null = null;
+      for (const file of selected) {
+        const form = new FormData();
+        form.set("referralId", referralId);
+        form.set("file", file);
+        const res = await uploadAttachmentAction(form);
+        if (!res.ok) {
+          failed.push(file);
+          message = res.message;
+        }
       }
+      // Keep only the files that failed, so the user can fix or retry them.
+      setSelected(failed);
+      if (message) setError(message);
+      router.refresh();
     } catch {
       setError("Unggah gagal. Coba lagi.");
     } finally {
@@ -68,7 +78,10 @@ export function Attachments({ referralId, items, canEdit, maxFiles, maxMb }: Pro
     try {
       const res = await deleteAttachmentAction(id);
       if (!res.ok) setError(res.message);
-      else router.refresh();
+      else {
+        if (preview?.id === id) setPreview(null);
+        router.refresh();
+      }
     } catch {
       setError("Hapus gagal. Coba lagi.");
     } finally {
@@ -83,43 +96,91 @@ export function Attachments({ referralId, items, canEdit, maxFiles, maxMb }: Pro
       ) : (
         <ul className="divide-y divide-neutral-200 rounded-md border border-neutral-200">
           {items.map((a) => (
-            <li key={a.id} className="flex items-center justify-between gap-2 p-3">
-              <div className="min-w-0">
-                <a href={`/api/attachments/${a.id}`} className="break-words font-medium underline">
-                  {a.originalName}
-                </a>
+            <li key={a.id} className="flex flex-wrap items-center justify-between gap-2 p-3">
+              <div className="min-w-0 flex-1">
+                <p className="break-words font-medium">{a.originalName}</p>
                 <p className="text-xs text-neutral-500">
                   {a.sizeLabel} · {a.meta}
                 </p>
               </div>
-              {canEdit && (
-                <button
-                  type="button"
-                  className={secondaryButton}
-                  disabled={pending}
-                  onClick={() => onDelete(a.id)}
-                >
-                  Hapus
+              <div className="flex shrink-0 flex-wrap gap-2">
+                <button type="button" className={secondaryButton} onClick={() => setPreview(a)}>
+                  Pratinjau
                 </button>
-              )}
+                <a href={`/api/attachments/${a.id}`} className={secondaryButton}>
+                  Unduh
+                </a>
+                {canEdit && (
+                  <button
+                    type="button"
+                    className={secondaryButton}
+                    disabled={pending}
+                    onClick={() => onDelete(a.id)}
+                  >
+                    Hapus
+                  </button>
+                )}
+              </div>
             </li>
           ))}
         </ul>
       )}
 
+      {preview && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="preview-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+        >
+          <div className="flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-lg bg-white shadow-xl">
+            <div className="flex items-center justify-between gap-2 border-b border-neutral-200 px-4 py-3">
+              <h3 id="preview-title" className="min-w-0 truncate font-semibold">
+                {preview.originalName}
+              </h3>
+              <div className="flex shrink-0 gap-2">
+                <a href={`/api/attachments/${preview.id}`} className={secondaryButton}>
+                  Unduh
+                </a>
+                <button type="button" className={primaryButton} onClick={() => setPreview(null)}>
+                  Tutup
+                </button>
+              </div>
+            </div>
+            <div className="flex-1 overflow-auto bg-neutral-100 p-3">
+              {preview.mimeType === "application/pdf" ? (
+                <iframe
+                  title={preview.originalName}
+                  src={`/api/attachments/${preview.id}?inline=1`}
+                  className="h-[70vh] w-full rounded border border-neutral-200 bg-white"
+                />
+              ) : (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={`/api/attachments/${preview.id}?inline=1`}
+                  alt={preview.originalName}
+                  className="mx-auto max-h-[70vh] w-auto rounded object-contain"
+                />
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
       {canEdit && !full && (
-        <form onSubmit={onUpload} className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center">
-          <input
-            ref={inputRef}
-            type="file"
-            name="file"
-            accept=".jpg,.jpeg,.png,.pdf,image/jpeg,image/png,application/pdf"
-            className="min-w-0 text-sm"
+        <form onSubmit={onUpload} className="mt-3 space-y-2">
+          <FilePicker
+            id="attachment-files"
+            files={selected}
+            onChange={setSelected}
+            maxFiles={maxFiles - items.length}
             disabled={pending}
           />
-          <button type="submit" className={primaryButton} disabled={pending}>
-            {pending ? "Mengunggah…" : "Unggah"}
-          </button>
+          {selected.length > 0 && (
+            <button type="submit" className={`${primaryButton} w-full`} disabled={pending}>
+              {pending ? "Mengunggah…" : `Unggah ${selected.length} file`}
+            </button>
+          )}
         </form>
       )}
       {canEdit && (

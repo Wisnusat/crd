@@ -13,6 +13,7 @@ import {
   decideDispute,
   fileDispute,
   reassignVerifier,
+  takeAndBookReferral,
   transitionReferral,
   type ActionResult,
   type TransitionOutput,
@@ -22,14 +23,32 @@ import type { DisputeDecision } from "@/domain/referral";
 export async function createLeadAction(input: unknown): Promise<ActionResult<{ referralId: string }>> {
   const user = await requireUser();
   const res = await createLead({ withUser }, user.id, input);
-  if (res.ok) revalidatePath("/referral");
+  if (res.ok) {
+    revalidatePath("/");
+    revalidatePath("/referral");
+  }
   return res;
 }
 
 export async function transitionReferralAction(input: unknown): Promise<ActionResult<TransitionOutput>> {
   const user = await requireUser();
   const res = await transitionReferral({ withUser }, user.id, input);
-  if (res.ok) revalidatePath("/referral", "layout");
+  if (res.ok) {
+    revalidatePath("/");
+    revalidatePath("/referral", "layout");
+    revalidatePath("/verifikasi");
+  }
+  return res;
+}
+
+export async function takeAndBookReferralAction(input: unknown): Promise<ActionResult<TransitionOutput>> {
+  const user = await requireUser();
+  const res = await takeAndBookReferral({ withUser }, user.id, input);
+  if (res.ok) {
+    revalidatePath("/");
+    revalidatePath("/referral", "layout");
+    revalidatePath("/verifikasi");
+  }
   return res;
 }
 

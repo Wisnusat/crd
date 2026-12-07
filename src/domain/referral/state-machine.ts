@@ -137,16 +137,23 @@ export interface CreateLeadRequest {
 }
 
 /**
- * T1. Anyone may record a lead for themselves. Recording on behalf of another
- * referrer needs the pemroses role, and the actor must then be the processor.
+ * T1. Anyone may record a lead for themselves (picking any active processor, or
+ * letting the server assign the default). Recording on behalf of another
+ * referrer is allowed for:
+ * - admin (bbc role), with any processor; or
+ * - pemroses, provided they are the processor of that lead.
  * Duplicate check is separate (dedupe.ts) because it needs existing rows.
  */
 export function checkCreateLead(req: CreateLeadRequest): RuleResult {
   const { actor, referrerId, processor } = req;
   if (referrerId !== actor.id) {
-    if (!has(actor, "pemroses")) return deny(403, "FORBIDDEN", "Anda tidak berhak mencatat atas nama perujuk lain");
-    if (processor?.id !== actor.id) {
-      return deny(403, "FORBIDDEN", "Lead atas nama perujuk lain harus Anda proses sendiri");
+    if (!has(actor, "bbc")) {
+      if (!has(actor, "pemroses")) {
+        return deny(403, "FORBIDDEN", "Anda tidak berhak mencatat atas nama perujuk lain");
+      }
+      if (processor?.id !== actor.id) {
+        return deny(403, "FORBIDDEN", "Lead atas nama perujuk lain harus Anda proses sendiri");
+      }
     }
   }
   if (!filled(req.cif) && !filled(req.phone)) {

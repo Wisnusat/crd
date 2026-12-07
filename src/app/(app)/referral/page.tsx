@@ -1,17 +1,30 @@
 import Link from "next/link";
 import { withUser } from "@/db/client";
-import { REFERRAL_STATUSES } from "@/domain/referral";
+import { REFERRAL_STATUSES, type DisputeStatus } from "@/domain/referral";
 import { requireUser } from "@/lib/auth/session";
-import { LIST_LIMIT, listFilterSchema, listMyReferrals, listProducts, type ListTab } from "@/server/referrals/queries";
+import {
+  LIST_LIMIT,
+  listFilterSchema,
+  listMyDisputes,
+  listMyReferrals,
+  listProducts,
+  type ListTab,
+} from "@/server/referrals/queries";
 import { StatusBadge } from "@/components/referral/status-badge";
 import { STATUS_LABEL } from "@/components/referral/status";
-import { formatDate } from "@/components/referral/format";
+import { formatDate, formatDateTime } from "@/components/referral/format";
 import { inputClass, secondaryButton } from "@/components/referral/ui";
 
 const TABS: Array<{ id: ListTab; label: string }> = [
   { id: "perujuk", label: "Sebagai perujuk" },
   { id: "pemroses", label: "Sebagai pemroses" },
 ];
+
+const DISPUTE_BADGE: Record<DisputeStatus, { label: string; cls: string }> = {
+  TERBUKA: { label: "Menunggu keputusan", cls: "bg-amber-100 text-amber-800" },
+  TETAP_PERUJUK_PERTAMA: { label: "Tetap ke perujuk pertama", cls: "bg-neutral-100 text-neutral-700" },
+  DIPINDAH_KE_PENGAJU: { label: "Dipindah ke Anda", cls: "bg-emerald-100 text-emerald-800" },
+};
 
 function first(v: string | string[] | undefined): string | undefined {
   return Array.isArray(v) ? v[0] : v;
@@ -25,9 +38,13 @@ export default async function ReferralListPage({ searchParams }: PageProps<"/ref
     status: first(sp.status) || undefined,
     productId: first(sp.productId) || undefined,
   });
-  const [items, products] = await Promise.all([
+  const canProcess = user.roles.includes("pemroses") || filter.tab === "pemroses";
+  const visibleTabs = canProcess ? TABS : TABS.filter((t) => t.id === "perujuk");
+
+  const [items, products, myDisputes] = await Promise.all([
     listMyReferrals(withUser, user.id, filter),
     listProducts(withUser, user.id),
+    listMyDisputes(withUser, user.id),
   ]);
 
   return (
@@ -39,20 +56,22 @@ export default async function ReferralListPage({ searchParams }: PageProps<"/ref
         </Link>
       </div>
 
-      <nav aria-label="Tab referral" className="mt-4 flex border-b border-neutral-200">
-        {TABS.map((tab) => (
-          <Link
-            key={tab.id}
-            href={`/referral?tab=${tab.id}`}
-            aria-current={filter.tab === tab.id ? "page" : undefined}
-            className={`flex-1 border-b-2 px-2 py-2 text-center text-sm ${
-              filter.tab === tab.id ? "border-neutral-900 font-medium" : "border-transparent text-neutral-500"
-            }`}
-          >
-            {tab.label}
-          </Link>
-        ))}
-      </nav>
+      {visibleTabs.length > 1 && (
+        <nav aria-label="Tab referral" className="mt-4 flex border-b border-neutral-200">
+          {visibleTabs.map((tab) => (
+            <Link
+              key={tab.id}
+              href={`/referral?tab=${tab.id}`}
+              aria-current={filter.tab === tab.id ? "page" : undefined}
+              className={`flex-1 border-b-2 px-2 py-2 text-center text-sm ${
+                filter.tab === tab.id ? "border-neutral-900 font-medium" : "border-transparent text-neutral-500"
+              }`}
+            >
+              {tab.label}
+            </Link>
+          ))}
+        </nav>
+      )}
 
       <form method="get" className="mt-3 grid grid-cols-2 gap-2 sm:flex sm:items-end">
         <input type="hidden" name="tab" value={filter.tab} />
@@ -115,6 +134,37 @@ export default async function ReferralListPage({ searchParams }: PageProps<"/ref
       )}
       {items.length === LIST_LIMIT && (
         <p className="mt-2 text-xs text-neutral-500">Menampilkan {LIST_LIMIT} referral terbaru. Gunakan filter.</p>
+      )}
+
+      {myDisputes.length > 0 && (
+        <section className="mt-8">
+          <h2 className="text-sm font-semibold">Sengketa yang saya ajukan</h2>
+          <ul className="mt-2 divide-y divide-neutral-200 rounded-md border border-neutral-200 text-sm">
+            {myDisputes.map((d) => {
+              const badge = DISPUTE_BADGE[d.status];
+              return (
+                <li key={d.id} className="p-3">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="font-medium">{d.productName ?? "Referral duplikat"}</p>
+                      <p className="mt-0.5 text-xs text-neutral-500">Diajukan {formatDateTime(d.createdAt)}</p>
+                    </div>
+                    <span className={`shrink-0 rounded px-2 py-0.5 text-xs font-medium ${badge.cls}`}>
+                      {badge.label}
+                    </span>
+                  </div>
+                  <p className="mt-1 text-xs text-neutral-700">Alasan: {d.reason}</p>
+                  {d.decisionNote && <p className="mt-1 text-xs text-neutral-600">Catatan BM: {d.decisionNote}</p>}
+                  {d.referralId && (
+                    <Link href={`/referral/${d.referralId}`} className="mt-1 inline-block text-xs font-medium underline">
+                      Lihat referral →
+                    </Link>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </section>
       )}
     </section>
   );

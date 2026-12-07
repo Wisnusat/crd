@@ -9,11 +9,11 @@
  *
  * No Next.js imports, so tests can call these directly.
  */
-import { and, asc, desc, eq, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, ne, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { z } from "zod";
 import type { Tx, WithUser } from "@/db/client";
-import { appConfig, positionRoles, positions, products, referralStatusLogs, referrals, users, verifications } from "@/db/schema";
+import { appConfig, disputes, positionRoles, positions, products, referralStatusLogs, referrals, users, verifications } from "@/db/schema";
 import {
   availableTransitions,
   isAppRole,
@@ -21,6 +21,7 @@ import {
   REFERRAL_STATUSES,
   slaDaysFromConfig,
   type AppRole,
+  type DisputeStatus,
   type ReferralStatus,
   type TransitionId,
 } from "@/domain/referral";
@@ -110,24 +111,134 @@ export async function listMyReferrals(
   });
 }
 
-/** Beranda: my referrals (as referrer or processor) per status, plus my verification queue. */
+export interface ReferralSummary {
+  byStatus: Record<ReferralStatus, number>;
+  asReferrer: Record<ReferralStatus, number>;
+  asProcessor: Record<ReferralStatus, number>;
+  isProcessor: boolean;
+  isVerifier: boolean;
+  isBranchManager: boolean;
+  queue: number;
+  overdueQueue: number;
+  openDisputes: number;
+}
+
+function emptyStatusMap(): Record<ReferralStatus, number> {
+  return Object.fromEntries(REFERRAL_STATUSES.map((s) => [s, 0])) as Record<ReferralStatus, number>;
+}
+
+/** Beranda: split referral counts, verification queue (with overdue), and open disputes for BM. */
 export async function referralSummary(
   withUser: WithUser,
   userId: string,
-): Promise<{ byStatus: Record<ReferralStatus, number>; queue: number }> {
+  now: Date = new Date(),
+): Promise<ReferralSummary> {
   return withUser(userId, async (tx) => {
+    const roles = await rolesOf(tx, userId);
+    const isProcessor = roles.includes("pemroses");
+    const isBranchManager = roles.includes("branch_manager");
+    const isVerifier = roles.includes("verifikator") || isBranchManager;
+
     const rows = await tx
-      .select({ status: referrals.status, n: sql<number>`count(*)::int` })
+      .select({
+        status: referrals.status,
+        total: sql<number>`count(*)::int`,
+        asReferrer: sql<number>`count(*) filter (where ${referrals.referrerId} = ${userId})::int`,
+        asProcessor: sql<number>`count(*) filter (where ${referrals.processorId} = ${userId})::int`,
+      })
       .from(referrals)
       .where(or(eq(referrals.referrerId, userId), eq(referrals.processorId, userId)))
       .groupBy(referrals.status);
-    const byStatus = Object.fromEntries(REFERRAL_STATUSES.map((s) => [s, 0])) as Record<ReferralStatus, number>;
-    for (const r of rows) byStatus[r.status] = r.n;
-    const [q] = await tx
-      .select({ n: sql<number>`count(*)::int` })
+
+    const byStatus = emptyStatusMap();
+    const asReferrer = emptyStatusMap();
+    const asProcessor = emptyStatusMap();
+    for (const r of rows) {
+      byStatus[r.status] = r.total;
+      asReferrer[r.status] = r.asReferrer;
+      asProcessor[r.status] = r.asProcessor;
+    }
+
+    let queue = 0;
+    let overdueQueue = 0;
+    if (isVerifier) {
+      const [cfg] = await tx
+        .select({ value: appConfig.value })
+        .from(appConfig)
+        .where(eq(appConfig.key, "verification_sla_business_days"));
+      const slaDays = slaDaysFromConfig(cfg?.value);
+      const enteredQueueAt = enteredQueueAtSql();
+      const qRows = await tx
+        .select({ enteredQueueAt })
+        .from(referrals)
+        .where(and(eq(referrals.verifierId, userId), eq(referrals.status, "BOOKED")));
+      queue = qRows.length;
+      overdueQueue = qRows.filter((q) => queueAge(q.enteredQueueAt, now, slaDays).overdue).length;
+    }
+
+    let openDisputes = 0;
+    if (isBranchManager) {
+      const [d] = await tx
+        .select({ n: sql<number>`count(*)::int` })
+        .from(disputes)
+        .where(eq(disputes.status, "TERBUKA"));
+      openDisputes = d?.n ?? 0;
+    }
+
+    return { byStatus, asReferrer, asProcessor, isProcessor, isVerifier, isBranchManager, queue, overdueQueue, openDisputes };
+  });
+}
+
+export interface MyDisputeItem {
+  id: string;
+  referralId: string | null;
+  productName: string | null;
+  status: DisputeStatus;
+  reason: string;
+  decisionNote: string | null;
+  createdAt: Date;
+  decidedAt: Date | null;
+}
+
+/** Disputes filed by the viewer; left-joins referral so RLS-hidden rows stay trackable without leaking details. */
+export async function listMyDisputes(withUser: WithUser, userId: string): Promise<MyDisputeItem[]> {
+  return withUser(userId, async (tx) => {
+    return tx
+      .select({
+        id: disputes.id,
+        referralId: referrals.id,
+        productName: products.name,
+        status: disputes.status,
+        reason: disputes.reason,
+        decisionNote: disputes.decisionNote,
+        createdAt: disputes.createdAt,
+        decidedAt: disputes.decidedAt,
+      })
+      .from(disputes)
+      .leftJoin(referrals, eq(referrals.id, disputes.referralId))
+      .leftJoin(products, eq(products.id, referrals.productId))
+      .where(eq(disputes.claimantId, userId))
+      .orderBy(desc(disputes.createdAt))
+      .limit(20);
+  });
+}
+
+/** Next BOOKED referral waiting in the viewer's verification queue (excluding the current one). */
+export async function getNextVerificationQueue(
+  withUser: WithUser,
+  userId: string,
+  excludeId?: string,
+): Promise<{ nextId: string | null; remaining: number }> {
+  return withUser(userId, async (tx) => {
+    const enteredQueueAt = enteredQueueAtSql();
+    const conds = [eq(referrals.verifierId, userId), eq(referrals.status, "BOOKED")];
+    if (excludeId && z.uuid().safeParse(excludeId).success) conds.push(ne(referrals.id, excludeId));
+    const rows = await tx
+      .select({ id: referrals.id })
       .from(referrals)
-      .where(and(eq(referrals.verifierId, userId), eq(referrals.status, "BOOKED")));
-    return { byStatus, queue: q?.n ?? 0 };
+      .where(and(...conds))
+      .orderBy(asc(enteredQueueAt), asc(referrals.id));
+    return { nextId: rows[0]?.id ?? null, remaining: rows.length };
   });
 }
 
@@ -346,11 +457,13 @@ export interface PersonOption {
 
 export interface LeadFormOptions {
   products: Array<{ id: string; name: string }>;
-  /** Active users holding the pemroses role. */
+  /** Active users holding the pemroses role (everyone may pick a target processor). */
   processors: PersonOption[];
-  /** Active users the viewer may record for; empty unless the viewer is a pemroses. */
+  /** Active users the viewer may record for; empty unless bbc or pemroses. */
   referrers: PersonOption[];
   canRecordForOthers: boolean;
+  canPickAnyProcessor: boolean;
+  isProcessor: boolean;
 }
 
 async function activeUsersWithRole(tx: Tx, role?: AppRole): Promise<PersonOption[]> {
@@ -370,17 +483,20 @@ async function activeUsersWithRole(tx: Tx, role?: AppRole): Promise<PersonOption
 export async function getLeadFormOptions(withUser: WithUser, userId: string): Promise<LeadFormOptions> {
   return withUser(userId, async (tx) => {
     const roles = await rolesOf(tx, userId);
-    const canRecordForOthers = roles.includes("pemroses");
-    const productRows = await tx
-      .select({ id: products.id, name: products.name })
-      .from(products)
-      .where(eq(products.active, true))
-      .orderBy(asc(products.name));
+    const isProcessor = roles.includes("pemroses");
+    const canPickAnyProcessor = roles.includes("bbc");
+    const canRecordForOthers = canPickAnyProcessor || isProcessor;
+    const [productRows, processorRows] = await Promise.all([
+      tx.select({ id: products.id, name: products.name }).from(products).where(eq(products.active, true)).orderBy(asc(products.name)),
+      activeUsersWithRole(tx, "pemroses"),
+    ]);
     return {
       products: productRows,
-      processors: await activeUsersWithRole(tx, "pemroses"),
+      processors: processorRows,
       referrers: canRecordForOthers ? await activeUsersWithRole(tx) : [],
       canRecordForOthers,
+      canPickAnyProcessor,
+      isProcessor,
     };
   });
 }
