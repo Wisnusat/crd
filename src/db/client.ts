@@ -9,32 +9,59 @@
  *
  * userId must come from the server-side session, never from client input.
  */
-import { sql } from "drizzle-orm";
 import { drizzle, type NodePgDatabase } from "drizzle-orm/node-postgres";
 import { Pool } from "pg";
 import * as schema from "./schema";
 
-export type Db = NodePgDatabase<typeof schema>;
+export type Db = NodePgDatabase<typeof schema> & { $client: Pool };
 export type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
 export type WithUser = <T>(userId: string, fn: (tx: Tx) => Promise<T>) => Promise<T>;
 
 export function createDb(connectionString: string): { db: Db; pool: Pool } {
-  const pool = new Pool({ connectionString });
+  // Keep idle connections for 5 minutes (pg default: 10 s). Reconnecting to
+  // the Supabase pooler costs a TLS handshake, which users feel on every
+  // navigation after a short pause.
+  const pool = new Pool({ connectionString, idleTimeoutMillis: 300_000, keepAlive: true });
   return { db: drizzle(pool, { schema }), pool };
 }
 
-/** Build a withUser bound to a specific Db (used by tests with their own database). */
+/**
+ * Build a withUser bound to a specific Db (used by tests with their own database).
+ *
+ * BEGIN and set_config go out in one simple-protocol query, so a withUser
+ * costs one round trip less than db.transaction() + a separate set_config.
+ * The user id is sent as an escaped literal (simple protocol has no params).
+ * fn gets a Db bound to the transaction's connection; nested transactions
+ * (savepoints) are not supported, and no caller uses them.
+ */
 export function makeWithUser(db: Db): WithUser {
+  const pool = db.$client;
   return async (userId, fn) => {
     if (typeof userId !== "string" || userId.trim() === "") {
       throw new Error("withUser: userId is required");
     }
-    return db.transaction(async (tx) => {
-      // set_config(..., true) is the parameterized form of SET LOCAL:
+    const client = await pool.connect();
+    let broken = false;
+    try {
+      // set_config(..., true) is the transaction-local form of SET LOCAL:
       // the value is reset when this transaction ends.
-      await tx.execute(sql`select set_config('app.user_id', ${userId}, true)`);
-      return fn(tx);
-    });
+      await client.query(
+        `begin; select set_config('app.user_id', ${client.escapeLiteral(userId)}, true)`,
+      );
+      const tx = drizzle(client, { schema }) as unknown as Tx;
+      const result = await fn(tx);
+      await client.query("commit");
+      return result;
+    } catch (error) {
+      try {
+        await client.query("rollback");
+      } catch {
+        broken = true;
+      }
+      throw error;
+    } finally {
+      client.release(broken);
+    }
   };
 }
 
