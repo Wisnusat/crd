@@ -44,7 +44,7 @@ export function CreateUserForm({ positions }: Props) {
     return (
       <div className="mt-4">
         {done && (
-          <p role="status" className="mb-2 text-sm text-green-800">
+          <p role="status" className="mb-2 text-sm text-success-700">
             {done}
           </p>
         )}
@@ -56,7 +56,7 @@ export function CreateUserForm({ positions }: Props) {
   }
 
   return (
-    <form onSubmit={onSubmit} className="mt-4 space-y-3 rounded-md bg-neutral-50 p-3" noValidate>
+    <form onSubmit={onSubmit} className="mt-4 space-y-3 rounded-md border border-line bg-canvas p-4" noValidate>
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <label className="block">
           <span className={labelClass}>Nama</span>
@@ -104,7 +104,7 @@ export function CreateUserForm({ positions }: Props) {
         </label>
       </div>
       {error && (
-        <p role="alert" className="text-sm text-red-700">
+        <p role="alert" className="text-sm text-danger-700">
           {error}
         </p>
       )}

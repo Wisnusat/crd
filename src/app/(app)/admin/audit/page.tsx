@@ -4,6 +4,10 @@ import { requireAccess } from "@/lib/auth/session";
 import { AUDIT_LIMIT, listAuditLogs } from "@/server/admin/service";
 import { formatDateTime } from "@/components/referral/format";
 import { inputClass, labelClass, primaryButton } from "@/components/referral/ui";
+import { Filter, ScrollText } from "lucide-react";
+import { PageHeader } from "@/components/ui/page-header";
+import { EmptyState } from "@/components/ui/empty-state";
+import { Alert } from "@/components/ui/alert";
 
 function first(v: string | string[] | undefined): string | undefined {
   const s = Array.isArray(v) ? v[0] : v;
@@ -24,10 +28,13 @@ export default async function Page({ searchParams }: PageProps<"/admin/audit">) 
   if (!page) notFound();
 
   return (
-    <section className="max-w-4xl">
-      <h1 className="text-xl font-semibold">Audit log</h1>
+    <section className="max-w-5xl">
+      <PageHeader title="Audit log" description="Jejak setiap perubahan data dan status, hanya bisa ditambah." />
 
-      <form method="get" className="mt-4 grid grid-cols-1 gap-3 rounded-md bg-neutral-50 p-3 sm:grid-cols-5">
+      <form
+        method="get"
+        className="grid grid-cols-1 gap-3 rounded-lg border border-line bg-white p-4 shadow-card sm:grid-cols-5"
+      >
         <label className="block">
           <span className={labelClass}>User</span>
           <select name="user" defaultValue={filter.userId ?? ""} className={inputClass}>
@@ -60,35 +67,49 @@ export default async function Page({ searchParams }: PageProps<"/admin/audit">) 
         </label>
         <div className="flex items-end">
           <button type="submit" className={`w-full ${primaryButton}`}>
+            <Filter aria-hidden="true" className="size-4" />
             Terapkan
           </button>
         </div>
       </form>
 
       {page.truncated && (
-        <p className="mt-3 text-sm text-neutral-600">
-          Menampilkan {AUDIT_LIMIT} aksi terbaru. Persempit filter untuk melihat yang lebih lama.
-        </p>
+        <div className="mt-4">
+          <Alert tone="info">
+            Menampilkan {AUDIT_LIMIT} aksi terbaru. Persempit filter untuk melihat yang lebih lama.
+          </Alert>
+        </div>
       )}
 
       {page.rows.length === 0 ? (
-        <p className="mt-6 text-sm text-neutral-600">Tidak ada aksi yang cocok.</p>
+        <div className="mt-6">
+          <EmptyState
+            icon={<ScrollText aria-hidden="true" className="size-5" />}
+            title="Tidak ada aksi yang cocok"
+            description="Ubah filter user, aksi, atau rentang tanggal."
+          />
+        </div>
       ) : (
-        <ul className="mt-4 divide-y divide-neutral-200 border-y border-neutral-200">
+        <ul className="mt-4 divide-y divide-line rounded-lg border border-line bg-white shadow-card">
           {page.rows.map((r) => (
-            <li key={r.id} className="py-2 text-sm">
-              <div className="flex flex-wrap justify-between gap-x-3">
-                <span className="font-medium">{r.action}</span>
-                <span className="text-xs text-neutral-500">{formatDateTime(r.createdAt)}</span>
+            <li key={r.id} className="px-4 py-3 text-sm">
+              <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+                <span className="font-mono text-[13px] font-medium text-brand-800">{r.action}</span>
+                <span className="text-xs text-muted tabular-nums">{formatDateTime(r.createdAt)}</span>
               </div>
-              <p className="text-neutral-700">
+              <p className="mt-0.5 text-ink">
                 {r.userName ?? "Sistem"} · {r.entity}
                 {r.entityId ? ` ${r.entityId}` : ""}
               </p>
               {r.details != null && (
-                <pre className="mt-1 overflow-x-auto rounded bg-neutral-50 p-2 text-xs whitespace-pre-wrap break-all">
-                  {JSON.stringify(r.details)}
-                </pre>
+                <details className="group mt-1.5">
+                  <summary className="cursor-pointer text-xs font-medium text-brand-700 select-none hover:text-brand-900">
+                    Detail
+                  </summary>
+                  <pre className="mt-1.5 overflow-x-auto rounded-md border border-line bg-canvas p-2 font-mono text-xs whitespace-pre-wrap break-all text-ink">
+                    {JSON.stringify(r.details, null, 2)}
+                  </pre>
+                </details>
               )}
             </li>
           ))}

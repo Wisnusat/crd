@@ -75,7 +75,7 @@ export function EditUser({ user, positions, isSelf }: Props) {
           Atur ulang password
         </button>
         {notice && (
-          <span role="status" className="text-green-800">
+          <span role="status" className="text-success-700">
             {notice}
           </span>
         )}
@@ -86,7 +86,7 @@ export function EditUser({ user, positions, isSelf }: Props) {
   const actions = (
     <>
       {error && (
-        <p role="alert" className="text-sm text-red-700">
+        <p role="alert" className="text-sm text-danger-700">
           {error}
         </p>
       )}
@@ -103,7 +103,7 @@ export function EditUser({ user, positions, isSelf }: Props) {
 
   if (mode === "password") {
     return (
-      <form onSubmit={onPassword} className="mt-2 space-y-3 rounded-md bg-neutral-50 p-3" noValidate>
+      <form onSubmit={onPassword} className="mt-2 space-y-3 rounded-md border border-line bg-canvas p-4" noValidate>
         <label className="block">
           <span className={labelClass}>Password baru (min. 8 karakter)</span>
           <input
@@ -122,7 +122,7 @@ export function EditUser({ user, positions, isSelf }: Props) {
   }
 
   return (
-    <form onSubmit={onEdit} className="mt-2 space-y-3 rounded-md bg-neutral-50 p-3" noValidate>
+    <form onSubmit={onEdit} className="mt-2 space-y-3 rounded-md border border-line bg-canvas p-4" noValidate>
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <label className="block">
           <span className={labelClass}>Nama</span>

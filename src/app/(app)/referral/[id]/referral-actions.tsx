@@ -6,7 +6,8 @@ import { useRouter } from "next/navigation";
 import type { ReferralStatus, TransitionId } from "@/domain/referral";
 import type { PersonOption } from "@/server/referrals/queries";
 import { takeAndBookReferralAction, transitionReferralAction } from "@/server/actions/referral";
-import { inputClass, labelClass, primaryButton, secondaryButton } from "@/components/referral/ui";
+import { CircleCheck, Loader2 } from "lucide-react";
+import { dangerButton, inputClass, labelClass, primaryButton, secondaryButton } from "@/components/referral/ui";
 
 type DialogAction = TransitionId | "T2_T5";
 
@@ -86,8 +87,9 @@ export function ReferralActions({
 
   if (verifiedDone === "T6" || verifiedDone === "T7") {
     return (
-      <div className="mt-6 space-y-3 rounded-md border border-emerald-300 bg-emerald-50 p-4 text-sm">
-        <p className="font-semibold text-emerald-900">
+      <div role="status" className="space-y-3 rounded-lg border border-green-200 bg-success-50 p-4 text-sm">
+        <p className="flex items-center gap-2 font-semibold text-success-700">
+          <CircleCheck aria-hidden="true" className="size-4 shrink-0" />
           {verifiedDone === "T6" ? "Referral disetujui (Terverifikasi)." : "Permintaan revisi dikirim ke pemroses."}
         </p>
         <div className="flex flex-wrap gap-2">
@@ -96,9 +98,9 @@ export function ReferralActions({
               Lanjut antrean berikutnya ({remainingQueue})
             </Link>
           ) : (
-            <p className="w-full text-emerald-800">Tidak ada antrean verifikasi tersisa.</p>
+            <p className="w-full text-success-700">Tidak ada antrean verifikasi tersisa.</p>
           )}
-          <Link href="/verifikasi" className={`${secondaryButton} flex-1 text-center`}>
+          <Link href="/verifikasi" className={`${secondaryButton} flex-1 bg-white text-center`}>
             Kembali ke antrean
           </Link>
         </div>
@@ -184,9 +186,15 @@ export function ReferralActions({
   }
 
   return (
-    <div className="mt-6">
+    <div className="rounded-lg border border-line bg-white shadow-card">
       {!active && (
-        <div className="flex flex-wrap gap-2">
+        <div className="border-b border-line px-4 py-3">
+          <h2 className="text-sm font-semibold text-ink">Tindakan</h2>
+          <p className="mt-0.5 text-xs text-muted">Langkah yang dapat Anda lakukan pada status ini.</p>
+        </div>
+      )}
+      {!active && (
+        <div className="flex flex-col gap-2 p-4">
           {buttonActions.map((id) => (
             <button
               key={id}
@@ -197,10 +205,10 @@ export function ReferralActions({
               }}
               className={
                 ACTIONS[id].danger
-                  ? `${secondaryButton} flex-1 border-red-300 text-red-700`
+                  ? `${secondaryButton} w-full border-red-200 text-danger-700 hover:border-danger-700 hover:bg-danger-50`
                   : id === "T2_T5"
-                    ? `${secondaryButton} flex-1`
-                    : `${primaryButton} flex-1`
+                    ? `${secondaryButton} w-full`
+                    : `${primaryButton} w-full`
               }
             >
               {ACTIONS[id].label}
@@ -216,12 +224,12 @@ export function ReferralActions({
           aria-labelledby="action-title"
           onSubmit={onSubmit}
           noValidate
-          className="space-y-3 rounded-md border border-neutral-300 p-4"
+          className={`space-y-3 rounded-lg p-4 ${def.danger ? "border-t-4 border-t-danger-700" : "border-t-4 border-t-brand-800"}`}
         >
-          <h2 id="action-title" className="font-semibold">
+          <h2 id="action-title" className="font-semibold text-ink">
             {def.label}
           </h2>
-          <p className="text-sm text-neutral-600">{def.confirm}</p>
+          <p className="text-sm text-muted">{def.confirm}</p>
 
           {active === "T3" && (
             <div>
@@ -288,7 +296,7 @@ export function ReferralActions({
               </div>
               {(active === "T5" || active === "T2_T5") && (
                 <label className="flex items-start gap-2 text-sm">
-                  <input type="checkbox" name="productConfirmed" className="mt-1" />
+                  <input type="checkbox" name="productConfirmed" className="mt-0.5 size-4 accent-brand-800" />
                   Produk final sudah sesuai
                 </label>
               )}
@@ -305,7 +313,7 @@ export function ReferralActions({
           )}
 
           {error && (
-            <p role="alert" className="text-sm text-red-600">
+            <p role="alert" className="rounded-md border border-red-200 bg-danger-50 px-3 py-2 text-sm text-danger-800">
               {error}
             </p>
           )}
@@ -314,7 +322,8 @@ export function ReferralActions({
             <button type="button" onClick={() => setActive(null)} disabled={pending} className={`${secondaryButton} flex-1`}>
               Kembali
             </button>
-            <button type="submit" disabled={pending} className={`${primaryButton} flex-1`}>
+            <button type="submit" disabled={pending} className={`${def.danger ? dangerButton : primaryButton} flex-1`}>
+              {pending && <Loader2 aria-hidden="true" className="size-4 animate-spin" />}
               {pending ? "Memproses…" : "Konfirmasi"}
             </button>
           </div>

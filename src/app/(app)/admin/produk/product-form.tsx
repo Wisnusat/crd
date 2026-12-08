@@ -49,7 +49,7 @@ export function ProductForm({ product, defaultRetentionMonths }: Props) {
   }
 
   return (
-    <form onSubmit={onSubmit} className={`${product ? "mt-2" : "mt-4"} space-y-3 rounded-md bg-neutral-50 p-3`} noValidate>
+    <form onSubmit={onSubmit} className={`${product ? "mt-2" : "mt-4"} space-y-3 rounded-md border border-line bg-canvas p-4`} noValidate>
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
         <label className="block">
           <span className={labelClass}>Nama produk</span>
@@ -80,7 +80,7 @@ export function ProductForm({ product, defaultRetentionMonths }: Props) {
         </label>
       )}
       {error && (
-        <p role="alert" className="text-sm text-red-700">
+        <p role="alert" className="text-sm text-danger-700">
           {error}
         </p>
       )}

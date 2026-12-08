@@ -46,14 +46,14 @@ export function DecideDispute({ disputeId, referrerName, claimantName, canMove }
   }
 
   return (
-    <form onSubmit={onSubmit} className="mt-3 space-y-3 rounded-md bg-neutral-50 p-3" noValidate>
+    <form onSubmit={onSubmit} className="mt-3 space-y-3 rounded-md border border-line bg-canvas p-4" noValidate>
       <fieldset className="space-y-2 text-sm">
         <legend className={labelClass}>Keputusan</legend>
         <label className="flex items-start gap-2">
           <input type="radio" name="decision" value="TETAP_PERUJUK_PERTAMA" className="mt-1" />
           <span>Tetap ke perujuk pertama ({referrerName})</span>
         </label>
-        <label className={`flex items-start gap-2 ${canMove ? "" : "text-neutral-400"}`}>
+        <label className={`flex items-start gap-2 ${canMove ? "" : "text-subtle"}`}>
           <input type="radio" name="decision" value="DIPINDAH_KE_PENGAJU" className="mt-1" disabled={!canMove} />
           <span>
             Pindahkan ke pengaju ({claimantName})
@@ -66,7 +66,7 @@ export function DecideDispute({ disputeId, referrerName, claimantName, canMove }
         <textarea name="note" rows={2} maxLength={500} className={inputClass} />
       </label>
       {error && (
-        <p role="alert" className="text-sm text-red-700">
+        <p role="alert" className="text-sm text-danger-700">
           {error}
         </p>
       )}

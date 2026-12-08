@@ -31,14 +31,15 @@ export function ReassignVerifier({ referralId, candidates }: { referralId: strin
 
   if (!open) {
     return (
-      <button type="button" className={`mt-4 ${secondaryButton}`} onClick={() => setOpen(true)}>
+      <button type="button" className={`${secondaryButton} w-full`} onClick={() => setOpen(true)}>
         Alihkan verifikator
       </button>
     );
   }
 
   return (
-    <form onSubmit={onSubmit} className="mt-4 space-y-3 rounded-md bg-neutral-50 p-3" noValidate>
+    <form onSubmit={onSubmit} className="space-y-3 rounded-lg border border-line bg-white p-4 shadow-card" noValidate>
+      <h2 className="text-sm font-semibold text-ink">Alihkan verifikator</h2>
       <label className="block">
         <span className={labelClass}>Verifikator baru</span>
         <select name="verifierId" defaultValue="" className={inputClass}>
@@ -57,15 +58,15 @@ export function ReassignVerifier({ referralId, candidates }: { referralId: strin
         <textarea name="reason" rows={2} maxLength={500} className={inputClass} />
       </label>
       {error && (
-        <p role="alert" className="text-sm text-red-700">
+        <p role="alert" className="text-sm text-danger-700">
           {error}
         </p>
       )}
       <div className="flex gap-2">
-        <button type="submit" disabled={pending} className={primaryButton}>
+        <button type="submit" disabled={pending} className={`${primaryButton} flex-1`}>
           {pending ? "Menyimpan…" : "Alihkan"}
         </button>
-        <button type="button" disabled={pending} className={secondaryButton} onClick={() => setOpen(false)}>
+        <button type="button" disabled={pending} className={`${secondaryButton} flex-1`} onClick={() => setOpen(false)}>
           Batal
         </button>
       </div>

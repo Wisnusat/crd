@@ -3,7 +3,7 @@
 import { useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { deleteAttachmentAction, uploadAttachmentAction } from "@/server/actions/attachment";
-import { primaryButton, secondaryButton } from "@/components/referral/ui";
+import { primaryButton, secondaryButton, secondaryButtonSm } from "@/components/referral/ui";
 import { FilePicker } from "@/components/referral/file-picker";
 
 export interface AttachmentView {
@@ -90,30 +90,30 @@ export function Attachments({ referralId, items, canEdit, maxFiles, maxMb }: Pro
   }
 
   return (
-    <div className="mt-2 text-sm">
+    <div className="text-sm">
       {items.length === 0 ? (
-        <p className="text-neutral-500">Belum ada lampiran.</p>
+        <p className="text-muted">Belum ada lampiran.</p>
       ) : (
-        <ul className="divide-y divide-neutral-200 rounded-md border border-neutral-200">
+        <ul className="divide-y divide-line rounded-md border border-line">
           {items.map((a) => (
             <li key={a.id} className="flex flex-wrap items-center justify-between gap-2 p-3">
               <div className="min-w-0 flex-1">
                 <p className="break-words font-medium">{a.originalName}</p>
-                <p className="text-xs text-neutral-500">
+                <p className="text-xs text-muted">
                   {a.sizeLabel} · {a.meta}
                 </p>
               </div>
               <div className="flex shrink-0 flex-wrap gap-2">
-                <button type="button" className={secondaryButton} onClick={() => setPreview(a)}>
+                <button type="button" className={secondaryButtonSm} onClick={() => setPreview(a)}>
                   Pratinjau
                 </button>
-                <a href={`/api/attachments/${a.id}`} className={secondaryButton}>
+                <a href={`/api/attachments/${a.id}`} className={secondaryButtonSm}>
                   Unduh
                 </a>
                 {canEdit && (
                   <button
                     type="button"
-                    className={secondaryButton}
+                    className={secondaryButtonSm}
                     disabled={pending}
                     onClick={() => onDelete(a.id)}
                   >
@@ -131,10 +131,10 @@ export function Attachments({ referralId, items, canEdit, maxFiles, maxMb }: Pro
           role="dialog"
           aria-modal="true"
           aria-labelledby="preview-title"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-ink/60 p-4"
         >
-          <div className="flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-lg bg-white shadow-xl">
-            <div className="flex items-center justify-between gap-2 border-b border-neutral-200 px-4 py-3">
+          <div className="flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-lg bg-white shadow-overlay">
+            <div className="flex items-center justify-between gap-2 border-b border-line px-4 py-3">
               <h3 id="preview-title" className="min-w-0 truncate font-semibold">
                 {preview.originalName}
               </h3>
@@ -147,12 +147,12 @@ export function Attachments({ referralId, items, canEdit, maxFiles, maxMb }: Pro
                 </button>
               </div>
             </div>
-            <div className="flex-1 overflow-auto bg-neutral-100 p-3">
+            <div className="flex-1 overflow-auto bg-canvas p-3">
               {preview.mimeType === "application/pdf" ? (
                 <iframe
                   title={preview.originalName}
                   src={`/api/attachments/${preview.id}?inline=1`}
-                  className="h-[70vh] w-full rounded border border-neutral-200 bg-white"
+                  className="h-[70vh] w-full rounded border border-line bg-white"
                 />
               ) : (
                 // eslint-disable-next-line @next/next/no-img-element
@@ -184,12 +184,12 @@ export function Attachments({ referralId, items, canEdit, maxFiles, maxMb }: Pro
         </form>
       )}
       {canEdit && (
-        <p className="mt-1 text-xs text-neutral-500">
+        <p className="mt-1 text-xs text-muted">
           JPG, PNG, atau PDF; maksimal {maxMb} MB per file, {maxFiles} file per referral.
         </p>
       )}
       {error && (
-        <p role="alert" className="mt-2 text-red-700">
+        <p role="alert" className="mt-2 text-danger-700">
           {error}
         </p>
       )}

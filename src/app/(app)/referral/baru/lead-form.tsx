@@ -105,7 +105,7 @@ export function LeadForm({ options, currentUserId }: Props) {
 
   return (
     <div className="space-y-4">
-      <form onSubmit={onSubmit} className="space-y-4" noValidate>
+      <form onSubmit={onSubmit} className="space-y-4 rounded-lg border border-line bg-white p-4 shadow-card sm:p-5" noValidate>
         <div>
           <label htmlFor="productId" className={labelClass}>
             Produk <span className="text-red-600">*</span>
@@ -150,7 +150,7 @@ export function LeadForm({ options, currentUserId }: Props) {
             CIF
           </label>
           <input id="cif" name="cif" inputMode="numeric" maxLength={30} autoComplete="off" className={inputClass} />
-          <p className="mt-1 text-xs text-neutral-500">Isi minimal salah satu: no. HP atau CIF.</p>
+          <p className="mt-1 text-xs text-muted">Isi minimal salah satu: no. HP atau CIF.</p>
         </div>
 
         {options.canRecordForOthers && (
@@ -197,7 +197,7 @@ export function LeadForm({ options, currentUserId }: Props) {
               </option>
             ))}
           </select>
-          <p className="mt-1 text-xs text-neutral-500">
+          <p className="mt-1 text-xs text-muted">
             {lockedToSelf
               ? "Lead atas nama perujuk lain otomatis Anda proses sendiri."
               : "Opsional. Pilih langsung pemroses jika sudah diketahui, atau biarkan otomatis."}
@@ -216,18 +216,18 @@ export function LeadForm({ options, currentUserId }: Props) {
             Lampiran bukti
           </label>
           <FilePicker id="files" files={files} onChange={setFiles} maxFiles={MAX_FILES} disabled={pending} />
-          <p className="mt-1 text-xs text-neutral-500">
+          <p className="mt-1 text-xs text-muted">
             Opsional. JPG, PNG, atau PDF; maksimal {MAX_MB} MB per file, {MAX_FILES} file.
           </p>
         </div>
 
         {error && (
-          <p role="alert" className="text-sm text-red-600">
+          <p role="alert" className="rounded-md border border-red-200 bg-danger-50 px-3 py-2 text-sm text-danger-800">
             {error}
           </p>
         )}
 
-        <div className="space-y-2">
+        <div className="space-y-2 border-t border-line pt-4">
           <button type="submit" name="intent" value="lead" disabled={pending} className={`${primaryButton} w-full`}>
             {pending ? "Menyimpan…" : "Simpan lead"}
           </button>
@@ -264,15 +264,15 @@ function DuplicateNotice({ info }: { info: DuplicateInfo & { customer: Customer 
   }
 
   return (
-    <section role="alert" className="rounded-md border border-amber-300 bg-amber-50 p-4 text-sm">
-      <p className="font-medium">Nasabah dan produk ini sudah direferralkan</p>
+    <section role="alert" className="rounded-lg border border-gold-100 border-l-4 border-l-warning-700 bg-warning-50 p-4 text-sm text-warning-800">
+      <p className="font-semibold">Nasabah dan produk ini sudah direferralkan</p>
       <p className="mt-1">
         Perujuk pertama: <strong>{info.referrerName}</strong>, tanggal {formatDate(info.leadDate)}.
       </p>
       {message?.ok ? (
-        <p className="mt-3 text-emerald-700">{message.text}</p>
+        <p className="mt-3 text-success-700">{message.text}</p>
       ) : !open ? (
-        <button type="button" onClick={() => setOpen(true)} className={`${secondaryButton} mt-3 w-full bg-white`}>
+        <button type="button" onClick={() => setOpen(true)} className={`${secondaryButton} mt-3 w-full`}>
           Ajukan sengketa
         </button>
       ) : (
@@ -281,7 +281,7 @@ function DuplicateNotice({ info }: { info: DuplicateInfo & { customer: Customer 
             Alasan sengketa <span className="text-red-600">*</span>
           </label>
           <textarea id="reason" name="reason" rows={2} maxLength={500} className={inputClass} />
-          {message && <p className="text-red-600">{message.text}</p>}
+          {message && <p className="text-danger-700">{message.text}</p>}
           <button type="submit" disabled={pending} className={`${primaryButton} w-full`}>
             {pending ? "Mengirim…" : "Kirim sengketa"}
           </button>
