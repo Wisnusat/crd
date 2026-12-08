@@ -89,7 +89,7 @@ export default async function AppLayout({ children }: LayoutProps<"/">) {
       </aside>
 
       <header className="sticky top-0 z-20 flex items-center justify-between bg-brand-900 px-4 py-3 md:hidden">
-        <BrandMark tone="dark" showBranch={false} />
+        <BrandMark tone="dark" showBranch={false} compact />
         <div className="flex items-center gap-2">
           <span className="max-w-[9rem] truncate text-xs text-brand-100">{user.name}</span>
           <form action={signOutAction}>
