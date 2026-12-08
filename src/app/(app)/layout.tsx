@@ -5,6 +5,9 @@ import { visibleNav } from "@/lib/auth/access";
 import { signOutAction } from "@/server/actions/auth";
 import { BrandMark } from "@/components/ui/brand-mark";
 import { MobileNav, SidebarNav } from "@/components/ui/app-nav";
+import { ToastProvider } from "@/components/ui/toast";
+import { withUser } from "@/db/client";
+import { navCounts } from "@/server/referrals/queries";
 
 function initials(name: string): string {
   return name
@@ -32,8 +35,16 @@ export default async function AppLayout({ children }: LayoutProps<"/">) {
   const user = await requireUser();
   const nav = visibleNav(user.roles);
   const canRecord = nav.some((i) => i.href === "/referral/baru");
+  const counts = await navCounts(withUser, user.id);
+  // Only for menu entries the user can open; zero shows nothing.
+  const badges: Record<string, number> = {
+    "/verifikasi": counts.verifyQueue,
+    "/referral": counts.processorTodo,
+    "/sengketa": counts.openDisputes,
+  };
 
   return (
+    <ToastProvider>
     <div className="flex min-h-screen flex-1 flex-col md:flex-row">
       <a
         href="#konten"
@@ -47,7 +58,7 @@ export default async function AppLayout({ children }: LayoutProps<"/">) {
           <BrandMark tone="dark" />
         </div>
         <div className="flex-1 overflow-y-auto px-3 py-5">
-          <SidebarNav items={nav} />
+          <SidebarNav items={nav} badges={badges} />
         </div>
         <div className="border-t border-white/10 p-3">
           <div className="flex items-center gap-3 rounded-md px-2 py-2">
@@ -116,7 +127,8 @@ export default async function AppLayout({ children }: LayoutProps<"/">) {
         </main>
       </div>
 
-      <MobileNav items={nav} />
+      <MobileNav items={nav} badges={badges} />
     </div>
+    </ToastProvider>
   );
 }

@@ -3,10 +3,9 @@ import { withUser } from "@/db/client";
 import { REFERRAL_STATUSES, type DisputeStatus } from "@/domain/referral";
 import { requireUser } from "@/lib/auth/session";
 import {
-  LIST_LIMIT,
   listFilterSchema,
   listMyDisputes,
-  listMyReferrals,
+  listMyReferralsPage,
   listProducts,
   type ListTab,
 } from "@/server/referrals/queries";
@@ -14,9 +13,11 @@ import { StatusBadge } from "@/components/referral/status-badge";
 import { STATUS_LABEL } from "@/components/referral/status";
 import { formatDate, formatDateTime } from "@/components/referral/format";
 import { inputClass, primaryButton, secondaryButton } from "@/components/referral/ui";
-import { ChevronRight, FilePlus2, Filter, ListChecks } from "lucide-react";
+import { ChevronRight, FilePlus2, ListChecks, Search } from "lucide-react";
 import { PageHeader } from "@/components/ui/page-header";
 import { EmptyState } from "@/components/ui/empty-state";
+import { FilterForm } from "@/components/ui/filter-form";
+import { ActiveFilters, Pager } from "@/components/ui/list-controls";
 
 const TABS: Array<{ id: ListTab; label: string }> = [
   { id: "perujuk", label: "Sebagai perujuk" },
@@ -40,15 +41,26 @@ export default async function ReferralListPage({ searchParams }: PageProps<"/ref
     tab: first(sp.tab),
     status: first(sp.status) || undefined,
     productId: first(sp.productId) || undefined,
+    q: first(sp.q),
+    page: first(sp.page),
   });
   const canProcess = user.roles.includes("pemroses") || filter.tab === "pemroses";
   const visibleTabs = canProcess ? TABS : TABS.filter((t) => t.id === "perujuk");
 
-  const [items, products, myDisputes] = await Promise.all([
-    listMyReferrals(withUser, user.id, filter),
+  const [{ items, page, hasMore }, products, myDisputes] = await Promise.all([
+    listMyReferralsPage(withUser, user.id, filter),
     listProducts(withUser, user.id),
     listMyDisputes(withUser, user.id),
   ]);
+
+  const params = { tab: filter.tab, status: filter.status, productId: filter.productId, q: filter.q };
+  const chips = [
+    filter.q ? { key: "q", label: `Cari: “${filter.q}”` } : null,
+    filter.status ? { key: "status", label: `Status: ${STATUS_LABEL[filter.status]}` } : null,
+    filter.productId
+      ? { key: "productId", label: `Produk: ${products.find((p) => p.id === filter.productId)?.name ?? "—"}` }
+      : null,
+  ].filter((c) => c !== null);
 
   return (
     <section>
@@ -83,12 +95,30 @@ export default async function ReferralListPage({ searchParams }: PageProps<"/ref
         </nav>
       )}
 
-      <form
-        method="get"
+      <FilterForm
+        key={`${filter.tab}|${filter.status ?? ""}|${filter.productId ?? ""}|${filter.q ?? ""}`}
         className="mt-4 grid grid-cols-2 gap-3 rounded-lg border border-line bg-white p-3 shadow-card sm:flex sm:items-end"
       >
         <input type="hidden" name="tab" value={filter.tab} />
-        <label className="min-w-0 text-xs font-medium text-muted sm:w-48">
+        <div className="col-span-2 min-w-0 sm:flex-1">
+          <label htmlFor="cari" className="text-xs font-medium text-muted">
+            Cari nasabah
+          </label>
+          <div className="relative">
+            <Search aria-hidden="true" className="pointer-events-none absolute top-1/2 left-3 mt-0.5 size-4 -translate-y-1/2 text-subtle" />
+            <input
+              id="cari"
+              name="q"
+              type="search"
+              defaultValue={filter.q ?? ""}
+              maxLength={50}
+              placeholder="Nama panggilan atau 4 digit akhir HP/CIF/rek."
+              enterKeyHint="search"
+              className={`${inputClass} pl-9`}
+            />
+          </div>
+        </div>
+        <label className="min-w-0 text-xs font-medium text-muted sm:w-44">
           Status
           <select name="status" defaultValue={filter.status ?? ""} className={inputClass}>
             <option value="">Semua</option>
@@ -99,7 +129,7 @@ export default async function ReferralListPage({ searchParams }: PageProps<"/ref
             ))}
           </select>
         </label>
-        <label className="min-w-0 text-xs font-medium text-muted sm:w-56">
+        <label className="min-w-0 text-xs font-medium text-muted sm:w-48">
           Produk
           <select name="productId" defaultValue={filter.productId ?? ""} className={inputClass}>
             <option value="">Semua</option>
@@ -111,10 +141,11 @@ export default async function ReferralListPage({ searchParams }: PageProps<"/ref
           </select>
         </label>
         <button type="submit" className={`${secondaryButton} col-span-2 text-sm`}>
-          <Filter aria-hidden="true" className="size-4" />
-          Terapkan filter
+          <Search aria-hidden="true" className="size-4" />
+          Cari
         </button>
-      </form>
+      </FilterForm>
+      <ActiveFilters path="/referral" params={params} chips={chips} keep={{ tab: filter.tab }} />
 
       {items.length === 0 ? (
         <div className="mt-4">
@@ -122,8 +153,8 @@ export default async function ReferralListPage({ searchParams }: PageProps<"/ref
             icon={<ListChecks aria-hidden="true" className="size-5" />}
             title="Belum ada referral"
             description={
-              filter.status || filter.productId
-                ? "Tidak ada referral yang cocok dengan filter ini."
+              filter.status || filter.productId || filter.q
+                ? "Tidak ada referral yang cocok dengan pencarian atau filter ini."
                 : "Referral yang Anda catat atau proses akan muncul di sini."
             }
             action={
@@ -171,9 +202,7 @@ export default async function ReferralListPage({ searchParams }: PageProps<"/ref
           ))}
         </ul>
       )}
-      {items.length === LIST_LIMIT && (
-        <p className="mt-2 text-xs text-muted">Menampilkan {LIST_LIMIT} referral terbaru. Gunakan filter.</p>
-      )}
+      <Pager path="/referral" params={params} page={page} hasMore={hasMore} />
 
       {myDisputes.length > 0 && (
         <section className="mt-8">

@@ -1,13 +1,15 @@
 "use client";
 
 import Link from "next/link";
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import type { ReferralStatus, TransitionId } from "@/domain/referral";
 import type { PersonOption } from "@/server/referrals/queries";
 import { takeAndBookReferralAction, transitionReferralAction } from "@/server/actions/referral";
 import { CircleCheck, Loader2 } from "lucide-react";
 import { dangerButton, inputClass, labelClass, primaryButton, secondaryButton } from "@/components/referral/ui";
+import { FieldError, fieldA11y, focusField, isFieldError, toFormError, type FormError } from "@/components/ui/field-error";
+import { useToast } from "@/components/ui/toast";
 
 type DialogAction = TransitionId | "T2_T5";
 
@@ -17,22 +19,25 @@ interface ActionDef {
   confirm: string;
   danger?: boolean;
   needsReason?: boolean;
+  /** Toast after success. */
+  done?: string;
 }
 
 const ACTIONS: Record<DialogAction, ActionDef> = {
-  T2: { label: "Ambil lead", to: "DIPROSES", confirm: "Ambil lead ini untuk diproses?" },
+  T2: { label: "Ambil lead", to: "DIPROSES", confirm: "Ambil lead ini untuk diproses?", done: "Lead diambil. Status: Diproses" },
   T2_T5: {
     label: "Ambil & Tandai Booked",
     to: "BOOKED",
     confirm: "Ambil lead sekaligus tandai Booked. Isi minimal satu: no. rekening, CIF, atau no. aplikasi.",
+    done: "Lead diambil dan ditandai Booked. Menunggu verifikasi",
   },
-  T3: { label: "Ganti pemroses", to: "LEAD", confirm: "Pilih pemroses baru." },
-  T4: { label: "Batalkan", to: "BATAL", confirm: "Batalkan referral ini? Status Batal tidak bisa dibuka lagi.", danger: true, needsReason: true },
-  T5: { label: "Tandai Booked", to: "BOOKED", confirm: "Isi minimal satu: no. rekening, CIF, atau no. aplikasi." },
+  T3: { label: "Ganti pemroses", to: "LEAD", confirm: "Pilih pemroses baru.", done: "Pemroses diganti" },
+  T4: { label: "Batalkan", to: "BATAL", confirm: "Batalkan referral ini? Status Batal tidak bisa dibuka lagi.", danger: true, needsReason: true, done: "Referral dibatalkan" },
+  T5: { label: "Tandai Booked", to: "BOOKED", confirm: "Isi minimal satu: no. rekening, CIF, atau no. aplikasi.", done: "Ditandai Booked. Menunggu verifikasi" },
   T6: { label: "Setujui", to: "TERVERIFIKASI", confirm: "Setujui referral ini sebagai Terverifikasi?" },
   T7: { label: "Minta revisi", to: "REVISI", confirm: "Minta pemroses memperbaiki bukti?", needsReason: true },
-  T8: { label: "Kirim ulang ke verifikator", to: "BOOKED", confirm: "Periksa data booking dan bukti sebelum mengirim ulang ke antrean verifikasi." },
-  T9: { label: "Batalkan", to: "BATAL", confirm: "Batalkan referral yang sudah Terverifikasi? Reward dalam masa retensi akan di-clawback.", danger: true, needsReason: true },
+  T8: { label: "Kirim ulang ke verifikator", to: "BOOKED", confirm: "Periksa data booking dan bukti sebelum mengirim ulang ke antrean verifikasi.", done: "Dikirim ulang ke verifikator" },
+  T9: { label: "Batalkan", to: "BATAL", confirm: "Batalkan referral yang sudah Terverifikasi? Reward dalam masa retensi akan di-clawback.", danger: true, needsReason: true, done: "Referral dibatalkan. Reward ditarik sesuai aturan" },
 };
 
 interface Props {
@@ -55,6 +60,14 @@ function text(form: FormData, name: string): string {
   return String(form.get(name) ?? "").trim();
 }
 
+const BOOKING_REQUIRED: FormError = {
+  field: "accountNumber",
+  message: "Isi minimal satu: no. rekening, CIF, atau no. aplikasi",
+};
+const PRODUCT_CONFIRM: FormError = { field: "productConfirmed", message: "Centang konfirmasi produk final" };
+/** Inputs this form can show an error next to. */
+const FIELDS = ["newProcessorId", "accountNumber", "cif", "applicationNumber", "productConfirmed", "reason"] as const;
+
 /**
  * Buttons for the transitions the viewer may start. Each opens a
  * confirmation dialog; reasons are required where the spec says so. The
@@ -73,6 +86,8 @@ export function ReferralActions({
   remainingQueue = 0,
 }: Props) {
   const router = useRouter();
+  const toast = useToast();
+  const formRef = useRef<HTMLFormElement>(null);
   const initialDialog: DialogAction | null = autoOpenBook
     ? actions.includes("T2")
       ? "T2_T5"
@@ -82,7 +97,7 @@ export function ReferralActions({
     : null;
   const [active, setActive] = useState<DialogAction | null>(initialDialog);
   const [pending, setPending] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setErrorState] = useState<FormError | null>(null);
   const [verifiedDone, setVerifiedDone] = useState<TransitionId | null>(null);
 
   if (verifiedDone === "T6" || verifiedDone === "T7") {
@@ -115,6 +130,13 @@ export function ReferralActions({
   const def = active ? ACTIONS[active] : null;
   const showsBookingInputs = active === "T5" || active === "T2_T5" || active === "T8";
 
+  /** Show the error next to its field (or above the buttons) and move focus there. */
+  function setError(err: FormError | string | null) {
+    const e = typeof err === "string" ? { message: err } : err;
+    setErrorState(e);
+    if (e) focusField(formRef.current, e);
+  }
+
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!active || !def) return;
@@ -125,10 +147,8 @@ export function ReferralActions({
       const cif = knownCif ?? text(form, "cif");
       const applicationNumber = text(form, "applicationNumber");
       const productConfirmed = form.get("productConfirmed") === "on";
-      if (!accountNumber && !cif && !applicationNumber) {
-        return setError("Isi minimal satu: no. rekening, CIF, atau no. aplikasi");
-      }
-      if (!productConfirmed) return setError("Konfirmasi produk final");
+      if (!accountNumber && !cif && !applicationNumber) return setError(BOOKING_REQUIRED);
+      if (!productConfirmed) return setError(PRODUCT_CONFIRM);
       setError(null);
       setPending(true);
       const res = await takeAndBookReferralAction({
@@ -139,8 +159,9 @@ export function ReferralActions({
         productConfirmed,
       });
       setPending(false);
-      if (!res.ok) return setError(res.message);
+      if (!res.ok) return setError(toFormError(res));
       setActive(null);
+      if (def.done) toast.success(def.done);
       router.refresh();
       return;
     }
@@ -149,39 +170,36 @@ export function ReferralActions({
 
     if (def.needsReason) {
       payload.reason = text(form, "reason");
-      if (!payload.reason) return setError("Alasan wajib diisi");
+      if (!payload.reason) return setError({ field: "reason", message: "Alasan wajib diisi" });
     }
     if (active === "T3") {
       payload.newProcessorId = text(form, "newProcessorId");
-      if (!payload.newProcessorId) return setError("Pilih pemroses baru");
+      if (!payload.newProcessorId) return setError({ field: "newProcessorId", message: "Pilih pemroses baru" });
     }
     if (active === "T5") {
       payload.accountNumber = text(form, "accountNumber");
       payload.cif = knownCif ?? text(form, "cif");
       payload.applicationNumber = text(form, "applicationNumber");
       payload.productConfirmed = form.get("productConfirmed") === "on";
-      if (!payload.accountNumber && !payload.cif && !payload.applicationNumber) {
-        return setError("Isi minimal satu: no. rekening, CIF, atau no. aplikasi");
-      }
-      if (!payload.productConfirmed) return setError("Konfirmasi produk final");
+      if (!payload.accountNumber && !payload.cif && !payload.applicationNumber) return setError(BOOKING_REQUIRED);
+      if (!payload.productConfirmed) return setError(PRODUCT_CONFIRM);
     }
     if (active === "T8") {
       payload.accountNumber = text(form, "accountNumber");
       payload.cif = text(form, "cif");
       payload.applicationNumber = text(form, "applicationNumber");
-      if (!payload.accountNumber && !payload.cif && !payload.applicationNumber) {
-        return setError("Isi minimal satu: no. rekening, CIF, atau no. aplikasi");
-      }
+      if (!payload.accountNumber && !payload.cif && !payload.applicationNumber) return setError(BOOKING_REQUIRED);
     }
 
     setError(null);
     setPending(true);
     const res = await transitionReferralAction(payload);
     setPending(false);
-    if (!res.ok) return setError(res.message);
+    if (!res.ok) return setError(toFormError(res));
     const finished = active;
     setActive(null);
     if (finished === "T6" || finished === "T7") setVerifiedDone(finished);
+    else if (def.done) toast.success(def.done);
     router.refresh();
   }
 
@@ -219,6 +237,7 @@ export function ReferralActions({
 
       {active && def && (
         <form
+          ref={formRef}
           role="dialog"
           aria-modal="false"
           aria-labelledby="action-title"
@@ -236,7 +255,12 @@ export function ReferralActions({
               <label htmlFor="newProcessorId" className={labelClass}>
                 Pemroses baru
               </label>
-              <select id="newProcessorId" name="newProcessorId" defaultValue="" className={inputClass}>
+              <select
+                {...fieldA11y("newProcessorId", "newProcessorId", error)}
+                name="newProcessorId"
+                defaultValue=""
+                className={inputClass}
+              >
                 <option value="" disabled>
                   Pilih pemroses
                 </option>
@@ -248,6 +272,7 @@ export function ReferralActions({
                     </option>
                   ))}
               </select>
+              <FieldError id="newProcessorId" name="newProcessorId" error={error} />
             </div>
           )}
 
@@ -258,7 +283,7 @@ export function ReferralActions({
                   No. rekening
                 </label>
                 <input
-                  id="accountNumber"
+                  {...fieldA11y("accountNumber", "accountNumber", error)}
                   name="accountNumber"
                   inputMode="numeric"
                   maxLength={30}
@@ -273,7 +298,7 @@ export function ReferralActions({
                     CIF
                   </label>
                   <input
-                    id="cif"
+                    {...fieldA11y("cif", "cif", error)}
                     name="cif"
                     inputMode="numeric"
                     maxLength={30}
@@ -287,18 +312,30 @@ export function ReferralActions({
                   No. aplikasi
                 </label>
                 <input
-                  id="applicationNumber"
+                  {...fieldA11y("applicationNumber", "applicationNumber", error)}
                   name="applicationNumber"
                   maxLength={50}
                   defaultValue={knownApplicationNumber ?? ""}
                   className={inputClass}
                 />
               </div>
+              {/* "At least one of the three" is one error, shown under the group and tied to No. rekening. */}
+              <FieldError id="accountNumber" name="accountNumber" error={error} />
+              <FieldError id="cif" name="cif" error={error} />
+              <FieldError id="applicationNumber" name="applicationNumber" error={error} />
               {(active === "T5" || active === "T2_T5") && (
-                <label className="flex items-start gap-2 text-sm">
-                  <input type="checkbox" name="productConfirmed" className="mt-0.5 size-4 accent-brand-800" />
-                  Produk final sudah sesuai
-                </label>
+                <div>
+                  <label className="flex min-h-11 items-center gap-2 text-sm">
+                    <input
+                      type="checkbox"
+                      name="productConfirmed"
+                      {...fieldA11y("productConfirmed", "productConfirmed", error)}
+                      className="size-4 accent-brand-800"
+                    />
+                    Produk final sudah sesuai
+                  </label>
+                  <FieldError id="productConfirmed" name="productConfirmed" error={error} />
+                </div>
               )}
             </>
           )}
@@ -308,13 +345,20 @@ export function ReferralActions({
               <label htmlFor="reason" className={labelClass}>
                 Alasan <span className="text-red-600">*</span>
               </label>
-              <textarea id="reason" name="reason" rows={2} maxLength={500} className={inputClass} />
+              <textarea
+                {...fieldA11y("reason", "reason", error)}
+                name="reason"
+                rows={2}
+                maxLength={500}
+                className={inputClass}
+              />
+              <FieldError id="reason" name="reason" error={error} />
             </div>
           )}
 
-          {error && (
+          {error && !isFieldError(error, FIELDS) && (
             <p role="alert" className="rounded-md border border-red-200 bg-danger-50 px-3 py-2 text-sm text-danger-800">
-              {error}
+              {error.message}
             </p>
           )}
 

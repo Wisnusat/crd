@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import {
   BarChart3,
   ClipboardCheck,
@@ -17,10 +17,10 @@ import {
   Settings,
   Trophy,
   Users,
-  X,
   type LucideIcon,
 } from "lucide-react";
 import type { NavItem } from "@/lib/auth/access";
+import { Dialog } from "@/components/ui/dialog";
 
 const ICON: Record<string, LucideIcon> = {
   "/": House,
@@ -55,7 +55,30 @@ function Icon({ href, className }: { href: string; className: string }) {
   return <C aria-hidden="true" className={className} />;
 }
 
-export function SidebarNav({ items }: { items: readonly NavItem[] }) {
+/** Pending work per menu href (e.g. verification queue). Missing or 0 = no badge. */
+export type NavBadges = Readonly<Record<string, number>>;
+
+const BADGE_LABEL: Record<string, string> = {
+  "/verifikasi": "menunggu verifikasi",
+  "/referral": "perlu tindakan",
+  "/sengketa": "sengketa terbuka",
+};
+
+function Badge({ href, count, tone }: { href: string; count: number; tone: "dark" | "light" }) {
+  if (count <= 0) return null;
+  return (
+    <span
+      className={`ml-auto inline-flex min-w-5 items-center justify-center rounded-full px-1.5 text-[11px] leading-5 font-semibold tabular-nums ${
+        tone === "dark" ? "bg-gold-500 text-brand-950" : "bg-danger-700 text-white"
+      }`}
+    >
+      {count > 99 ? "99+" : count}
+      <span className="sr-only"> {BADGE_LABEL[href] ?? "baru"}</span>
+    </span>
+  );
+}
+
+export function SidebarNav({ items, badges = {} }: { items: readonly NavItem[]; badges?: NavBadges }) {
   const active = activeHref(usePathname(), items);
   const groups = [
     { title: "Kerja", items: items.filter((i) => WORK.has(i.href)) },
@@ -83,6 +106,7 @@ export function SidebarNav({ items }: { items: readonly NavItem[] }) {
                   >
                     <Icon href={item.href} className="size-4 shrink-0" />
                     {item.label}
+                    <Badge href={item.href} count={badges[item.href] ?? 0} tone="dark" />
                   </Link>
                 </li>
               );
@@ -97,21 +121,16 @@ export function SidebarNav({ items }: { items: readonly NavItem[] }) {
 const MOBILE_PRIMARY = ["/", "/referral", "/referral/baru", "/reward"];
 
 /** Bottom bar: four fixed destinations + "Lainnya" sheet for the rest. No sideways scrolling. */
-export function MobileNav({ items }: { items: readonly NavItem[] }) {
+export function MobileNav({ items, badges = {} }: { items: readonly NavItem[]; badges?: NavBadges }) {
   const active = activeHref(usePathname(), items);
   const [open, setOpen] = useState(false);
-  const closeRef = useRef<HTMLButtonElement>(null);
-  const primary = items.filter((i) => MOBILE_PRIMARY.includes(i.href));
-  const rest = items.filter((i) => !MOBILE_PRIMARY.includes(i.href));
+  const fixed = items.filter((i) => MOBILE_PRIMARY.includes(i.href));
+  const others = items.filter((i) => !MOBILE_PRIMARY.includes(i.href));
+  // A single extra item gets its own tab (still max 5): no "Lainnya" sheet with one entry.
+  const primary = others.length === 1 ? [...fixed, ...others] : fixed;
+  const rest = others.length === 1 ? [] : others;
   const restActive = rest.some((i) => i.href === active);
-
-  useEffect(() => {
-    if (!open) return;
-    closeRef.current?.focus();
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [open]);
+  const restPending = rest.reduce((n, i) => n + (badges[i.href] ?? 0), 0);
 
   const tab = (isActive: boolean) =>
     `flex flex-1 flex-col items-center gap-0.5 px-1 pt-2 pb-1.5 text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-700 ${
@@ -129,9 +148,14 @@ export function MobileNav({ items }: { items: readonly NavItem[] }) {
           return (
             <Link key={item.href} href={item.href} aria-current={isActive ? "page" : undefined} className={tab(isActive)}>
               <span
-                className={`flex h-7 w-12 items-center justify-center rounded-full ${isActive ? "bg-brand-50" : ""}`}
+                className={`relative flex h-7 w-12 items-center justify-center rounded-full ${isActive ? "bg-brand-50" : ""}`}
               >
                 <Icon href={item.href} className="size-5" />
+                {(badges[item.href] ?? 0) > 0 && (
+                  <span className="absolute -top-1 right-0.5">
+                    <Badge href={item.href} count={badges[item.href] ?? 0} tone="light" />
+                  </span>
+                )}
               </span>
               <span className="text-center leading-tight">{item.label}</span>
             </Link>
@@ -145,59 +169,45 @@ export function MobileNav({ items }: { items: readonly NavItem[] }) {
             onClick={() => setOpen(true)}
             className={tab(restActive)}
           >
-            <span className={`flex h-7 w-12 items-center justify-center rounded-full ${restActive ? "bg-brand-50" : ""}`}>
+            <span
+              className={`relative flex h-7 w-12 items-center justify-center rounded-full ${restActive ? "bg-brand-50" : ""}`}
+            >
               <Menu aria-hidden="true" className="size-5" />
+              {restPending > 0 && (
+                <span aria-hidden="true" className="absolute top-0.5 right-2.5 size-2 rounded-full bg-danger-700" />
+              )}
             </span>
-            <span>Lainnya</span>
+            <span>
+              Lainnya
+              {restPending > 0 && <span className="sr-only"> ({restPending} perlu tindakan)</span>}
+            </span>
           </button>
         )}
       </nav>
 
-      {open && (
-        <div className="fixed inset-0 z-40 md:hidden" role="dialog" aria-modal="true" aria-label="Menu lainnya">
-          <button
-            type="button"
-            aria-label="Tutup menu"
-            tabIndex={-1}
-            onClick={() => setOpen(false)}
-            className="absolute inset-0 bg-ink/50"
-          />
-          <div className="absolute inset-x-0 bottom-0 rounded-t-xl bg-white pb-[calc(1rem+env(safe-area-inset-bottom))] shadow-overlay">
-            <div className="flex items-center justify-between border-b border-line px-4 py-3">
-              <p className="text-sm font-semibold text-ink">Menu lainnya</p>
-              <button
-                ref={closeRef}
-                type="button"
-                onClick={() => setOpen(false)}
-                aria-label="Tutup"
-                className="flex size-11 items-center justify-center rounded-md text-muted hover:bg-canvas focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-700"
-              >
-                <X aria-hidden="true" className="size-5" />
-              </button>
-            </div>
-            <ul className="px-2 py-2">
-              {rest.map((item) => {
-                const isActive = item.href === active;
-                return (
-                  <li key={item.href}>
-                    <Link
-                      href={item.href}
-                      aria-current={isActive ? "page" : undefined}
-                      onClick={() => setOpen(false)}
-                      className={`flex items-center gap-3 rounded-md px-3 py-3 text-sm ${
-                        isActive ? "bg-brand-50 font-medium text-brand-800" : "text-ink hover:bg-canvas"
-                      }`}
-                    >
-                      <Icon href={item.href} className="size-5 text-brand-700" />
-                      {item.label}
-                    </Link>
-                  </li>
-                );
-              })}
-            </ul>
-          </div>
-        </div>
-      )}
+      <Dialog open={open} onClose={() => setOpen(false)} title="Menu lainnya" side="bottom">
+        <ul className="-mx-3 space-y-0.5">
+          {rest.map((item) => {
+            const isActive = item.href === active;
+            return (
+              <li key={item.href}>
+                <Link
+                  href={item.href}
+                  aria-current={isActive ? "page" : undefined}
+                  onClick={() => setOpen(false)}
+                  className={`flex items-center gap-3 rounded-md px-3 py-3 text-sm ${
+                    isActive ? "bg-brand-50 font-medium text-brand-800" : "text-ink hover:bg-canvas"
+                  }`}
+                >
+                  <Icon href={item.href} className="size-5 text-brand-700" />
+                  {item.label}
+                  <Badge href={item.href} count={badges[item.href] ?? 0} tone="light" />
+                </Link>
+              </li>
+            );
+          })}
+        </ul>
+      </Dialog>
     </>
   );
 }

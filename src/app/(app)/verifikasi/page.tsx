@@ -1,17 +1,28 @@
 import Link from "next/link";
 import { withUser } from "@/db/client";
 import { requireAccess } from "@/lib/auth/session";
-import { LIST_LIMIT, listVerificationQueue } from "@/server/referrals/queries";
+import { LIST_LIMIT, listFilterSchema, listVerificationQueue } from "@/server/referrals/queries";
 import { formatDateTime } from "@/components/referral/format";
-import { AlertTriangle, ChevronRight, ClipboardCheck, Clock, Copy } from "lucide-react";
+import { AlertTriangle, ChevronRight, ClipboardCheck, Clock, Copy, Search } from "lucide-react";
 import { PageHeader } from "@/components/ui/page-header";
 import { EmptyState } from "@/components/ui/empty-state";
 import { StatTile } from "@/components/ui/stat-tile";
+import { FilterForm } from "@/components/ui/filter-form";
+import { ActiveFilters } from "@/components/ui/list-controls";
+import { inputClass, secondaryButton } from "@/components/referral/ui";
 
-export default async function VerificationQueuePage() {
+export default async function VerificationQueuePage({ searchParams }: PageProps<"/verifikasi">) {
   const user = await requireAccess("/verifikasi");
-  const { slaDays, items } = await listVerificationQueue(withUser, user.id);
-  const overdueCount = items.filter((i) => i.overdue).length;
+  const raw = (await searchParams).q;
+  const q = listFilterSchema.shape.q.parse(Array.isArray(raw) ? raw[0] : raw);
+  // Tiles always describe the whole queue; the list narrows to the search.
+  const [all, found] = await Promise.all([
+    listVerificationQueue(withUser, user.id),
+    q ? listVerificationQueue(withUser, user.id, undefined, q) : null,
+  ]);
+  const { slaDays } = all;
+  const items = found?.items ?? all.items;
+  const overdueCount = all.items.filter((i) => i.overdue).length;
 
   return (
     <section>
@@ -20,7 +31,7 @@ export default async function VerificationQueuePage() {
         description="Referral BOOKED yang menunggu pemeriksaan Anda. Urut dari yang paling lama menunggu."
       />
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-        <StatTile label="Menunggu" value={items.length} accent="brand" />
+        <StatTile label="Menunggu" value={all.items.length} accent="brand" />
         <StatTile
           label="Lewat SLA"
           value={overdueCount}
@@ -30,16 +41,53 @@ export default async function VerificationQueuePage() {
         <StatTile label="SLA" value={`${slaDays} hari`} caption="hari kerja" />
       </div>
 
+      {all.items.length > 0 && (
+        <>
+          <FilterForm
+            key={q ?? ""}
+            className="mt-6 flex items-end gap-2 rounded-lg border border-line bg-white p-3 shadow-card"
+          >
+            <div className="min-w-0 flex-1">
+              <label htmlFor="cari" className="text-xs font-medium text-muted">
+                Cari di antrean
+              </label>
+              <div className="relative">
+                <Search
+                  aria-hidden="true"
+                  className="pointer-events-none absolute top-1/2 left-3 mt-0.5 size-4 -translate-y-1/2 text-subtle"
+                />
+                <input
+                  id="cari"
+                  name="q"
+                  type="search"
+                  defaultValue={q ?? ""}
+                  maxLength={50}
+                  placeholder="Nama panggilan atau 4 digit akhir HP/CIF/rek."
+                  enterKeyHint="search"
+                  className={`${inputClass} pl-9`}
+                />
+              </div>
+            </div>
+            <button type="submit" className={`${secondaryButton} shrink-0 text-sm`}>
+              Cari
+            </button>
+          </FilterForm>
+          <ActiveFilters path="/verifikasi" params={{ q }} chips={q ? [{ key: "q", label: `Cari: “${q}”` }] : []} />
+        </>
+      )}
+
       {items.length === 0 ? (
         <div className="mt-6">
           <EmptyState
             icon={<ClipboardCheck aria-hidden="true" className="size-5" />}
-            title="Antrean kosong"
-            description="Tidak ada referral yang menunggu verifikasi Anda."
+            title={q ? "Tidak ditemukan" : "Antrean kosong"}
+            description={
+              q ? "Tidak ada referral di antrean yang cocok dengan pencarian ini." : "Tidak ada referral yang menunggu verifikasi Anda."
+            }
           />
         </div>
       ) : (
-        <ul className="mt-6 divide-y divide-line overflow-hidden rounded-lg border border-line bg-white shadow-card">
+        <ul className="mt-4 divide-y divide-line overflow-hidden rounded-lg border border-line bg-white shadow-card">
           {items.map((r) => (
             <li key={r.id}>
               <Link
